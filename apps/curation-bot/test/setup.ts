@@ -29,6 +29,9 @@ beforeEach(async () => {
       'cache',
     ].map((table) => env.DB.prepare(`DELETE FROM ${table}`))
   )
+  await env.DB.prepare(
+    'UPDATE selection_numbers SET item_id=NULL,assigned_order=0'
+  ).run()
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => {

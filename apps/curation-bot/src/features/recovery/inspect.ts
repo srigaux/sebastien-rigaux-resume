@@ -82,12 +82,14 @@ export async function beginRecovery(
     }
   }
 
+  const label = item.code ?? item.id
   const message = await services.send(
-    `🔎 Je cherche ce que Prismic a enregistré pour ${id}…`
+    `🔎 Je cherche ce que Prismic a enregistré pour ${label}…`
   )
   const s: Session = {
     token: crypto.randomUUID().slice(0, 8),
     itemId: id,
+    code: item.code ?? undefined,
     generation: item.generation,
     revision: item.state.revision,
     operation: op,
@@ -101,7 +103,7 @@ export async function beginRecovery(
     await prompt(
       services,
       s,
-      `🛠 ${item.state.draft?.fr.title ?? id}\n🔗 ${item.state.url}\n\nLa publication reste à confirmer. Tu peux vérifier maintenant, autoriser un nouvel envoi de la publication (sans recréer FR/EN), ou continuer la file.`,
+      `🛠 ${item.state.draft?.fr.title ?? label}\n🔗 ${item.state.url}\n\nLa publication reste à confirmer. Tu peux vérifier maintenant, autoriser un nouvel envoi de la publication (sans recréer FR/EN), ou continuer la file.`,
       new RecoveryKeyboard()
         .text('🔎 Vérifier maintenant', callback(s, 'verify'))
         .row()
@@ -182,7 +184,7 @@ export async function beginRecovery(
     await prompt(
       services,
       s,
-      `🛠 Débloquons ${id}\n🔗 ${item.state.url}\n\nLa réponse de création ${request.lang} manque.\n${formatInspectionResult(s.candidates.length, s.readOk)}\n\nOuvre Prismic et vérifie aussi les brouillons et la release de migration. Tu peux répondre à ce message avec l’URL d’édition du document concerné.`,
+      `🛠 Débloquons ${label}\n🔗 ${item.state.url}\n\nLa réponse de création ${request.lang} manque.\n${formatInspectionResult(s.candidates.length, s.readOk)}\n\nOuvre Prismic et vérifie aussi les brouillons et la release de migration. Tu peux répondre à ce message avec l’URL d’édition du document concerné.`,
       kb
     )
   } else if (
@@ -191,7 +193,7 @@ export async function beginRecovery(
     await prompt(
       services,
       s,
-      `🛠 ${id} : la réponse d’enregistrement des champs manque.\nJe peux réappliquer les champs validés sur le même document, sans recréer de fiche.`,
+      `🛠 ${label} : la réponse d’enregistrement des champs manque.\nJe peux réappliquer les champs validés sur le même document, sans recréer de fiche.`,
       new RecoveryKeyboard().text(
         '🔄 Réappliquer les champs',
         callback(s, 'retry')
@@ -201,7 +203,7 @@ export async function beginRecovery(
     await prompt(
       services,
       s,
-      `🖼 ${id} : la réponse d’import d’un média manque.\nJe peux importer à nouveau le fichier déjà conservé. Si le premier import a réussi, un doublon restera dans la médiathèque ; aucune fiche n’est recréée par cette action.`,
+      `🖼 ${label} : la réponse d’import d’un média manque.\nJe peux importer à nouveau le fichier déjà conservé. Si le premier import a réussi, un doublon restera dans la médiathèque ; aucune fiche n’est recréée par cette action.`,
       new RecoveryKeyboard().text(
         '🔄 Réimporter ce média',
         callback(s, 'retry')
@@ -211,7 +213,7 @@ export async function beginRecovery(
     await prompt(
       services,
       s,
-      `⏸ ${id} : cette opération nécessite encore une vérification dans Prismic. Aucun renvoi automatique n’a été effectué.`
+      `⏸ ${label} : cette opération nécessite encore une vérification dans Prismic. Aucun renvoi automatique n’a été effectué.`
     )
   }
 

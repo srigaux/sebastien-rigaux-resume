@@ -61,9 +61,9 @@ Le cleanup supprime uniquement les caches identifiés comme temporaires (session
 | Aucun nouveau lien traité                | `/status`, logs `telegram.accepted`, état de suspension, updates `inbox` non traités et lease                                             |
 | Préparation interrompue                  | `/retry`, `workflow.failed`, `reasonCode`, génération de la fiche ; les checkpoints préservent l’extraction et la rédaction déjà acquises |
 | Publication en attente de verrou         | `/queue`, `publication_lock`, fiche propriétaire ; ne pas supprimer le verrou directement                                                 |
-| Réponse d’écriture absente               | `operations.status=pending`, `/retry id`, inspection du document et de la release Prismic avant confirmation humaine                      |
+| Réponse d’écriture absente               | `operations.status=pending`, `/retry numéro`, inspection du document et de la release Prismic avant confirmation humaine                  |
 | Demande acceptée, documents absents      | Suivi asynchrone borné ; examiner `publication_checks.attempts`, `next_check_at`, `last_error`                                            |
-| Suivi en `attention`                     | `/retry id` ouvre le dialogue ; aucune recréation automatique des documents                                                               |
+| Suivi en `attention`                     | `/retry numéro` ouvre le dialogue ; aucune recréation automatique des documents                                                           |
 | Publication confirmée, Telegram en échec | `status=confirmed`, `notified=0` ; le cron retente uniquement la notification                                                             |
 | Site encore ancien                       | Vérifier GitHub Actions et le déploiement ; la confirmation Prismic ne confirme pas le site                                               |
 
@@ -90,3 +90,9 @@ La commande extrait tous les blocs Mermaid des fichiers Markdown et appelle `mer
 Elle vérifie ensuite la présence de TSDoc sur les exports de `src/` et des scripts d’administration, types nommés, champs de contrats et schémas Zod, ainsi que les méthodes des classes exportées. Ce contrôle de couverture ne remplace pas la relecture du contenu : une modification d’invariant ou d’effet de bord doit être accompagnée de la mise à jour de son commentaire.
 
 Une nouvelle intégration doit déclarer si elle peut écrire et comment une réponse perdue sera traitée. Les tests doivent reproduire la panne **après** succès distant et **avant** enregistrement local, en plus du simple HTTP 5xx. Ne jamais additionner un retry implicite de client à un retry durable sans en définir le budget total.
+
+## Migration des numéros Telegram
+
+Avant le déploiement, appliquer `pnpm --filter curation-bot db:remote`, qui inclut `0004_selection_codes.sql`. Cette migration additive ajoute `items.code` et `selection_numbers` ; elle ne modifie aucun contenu externe. La migration précrée les 99 numéros uniques du pool global ; le bot autorise un seul chat. Vérifier que la base compte au maximum 99 fiches non terminées ou encore actives. Les anciennes fiches reçoivent leur numéro à la lecture, sans conversion de leur état métier.
+
+Les numéros 1–99 sont réutilisés circulairement après fin et libération du workflow. Une publication en attente ou incertaine conserve son numéro. Le cleanup ne supprime ni le pool ni les références historiques. Pour les logs et les outils de réconciliation, utiliser l’identifiant technique `items.id`, retrouvé par jointure avec `selection_numbers` (exemple dans le README). Un numéro historique seul ne suffit pas à identifier une ancienne fiche.

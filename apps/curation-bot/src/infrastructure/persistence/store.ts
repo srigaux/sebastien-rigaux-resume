@@ -9,10 +9,16 @@ import { InboxRepository } from './inbox'
 import { JournalRepository } from './journal'
 import { MessagesRepository } from './messages'
 import { PublicationRepository } from './publication'
+import { SelectionCodesRepository } from './selection-codes'
 import { SelectionsRepository } from './selections'
 
 /** Façade de persistance des fiches et des garde-fous de concurrence ; conserve la connexion D1 privée. */
 export class Store {
+  /** Repository des références courtes utilisables dans le chat. */
+  get codes() {
+    return new SelectionCodesRepository(this.db)
+  }
+
   /** Injecte la connexion D1 sans l’exposer aux appelants. */
   constructor(
     /** Connexion D1 privée ; les appelants passent par les méthodes du repository. */
@@ -63,7 +69,11 @@ export class Store {
       throw new Error('Unknown item')
     }
 
-    return { ...row, state: stateSchema.parse(JSON.parse(row.state)) }
+    return {
+      ...row,
+      code: row.code ?? (await this.codes.forItem(id)),
+      state: stateSchema.parse(JSON.parse(row.state)),
+    }
   }
 
   /** Retrouve la fiche qui détient le créneau conversationnel du chat. */
@@ -92,13 +102,7 @@ export class Store {
     state: State,
     received: string
   ) {
-    const result = await this.db
-      .prepare(
-        `INSERT OR IGNORE INTO items(id,update_id,chat_id,state,created_at) SELECT ?,?,?,?,? WHERE NOT ${suspendedSql}`
-      )
-      .bind(id, update, chat, JSON.stringify(state), received)
-      .run()
-    return result.meta.changes > 0
+    return this.codes.enqueue(id, update, chat, JSON.stringify(state), received)
   }
 
   /** Annule les liens encore modifiables reçus avant cette commande ; un rejeu ne touche pas les soumissions plus récentes. */

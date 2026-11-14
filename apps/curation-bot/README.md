@@ -61,7 +61,7 @@ pnpm logs
 pnpm logs:json
 ```
 
-Dans Cloudflare, ouvrir **Workers & Pages → sebastien-rigaux-curation-bot → Observability → Logs**. Sélectionner la période, puis filtrer le champ `itemId` avec l’identifiant affiché dans Telegram, par exemple `u428354575`. Si le champ n’est pas encore proposé, chercher cet identifiant dans les messages. Filtrer `level=error` pour les erreurs, et `event=retry.failed` pour les tentatives échouées : une erreur rattrapée dans un Workflow ne fait pas nécessairement échouer l’invocation HTTP.
+Dans Cloudflare, ouvrir **Workers & Pages → sebastien-rigaux-curation-bot → Observability → Logs**. Sélectionner la période, puis filtrer le champ `itemId` avec l’identifiant technique, par exemple `u428354575` (distinct du numéro Telegram réutilisable). Si le champ n’est pas encore proposé, chercher cet identifiant dans les messages. Filtrer `level=error` pour les erreurs, et `event=retry.failed` pour les tentatives échouées : une erreur rattrapée dans un Workflow ne fait pas nécessairement échouer l’invocation HTTP.
 
 Pour une vue applicative lisible, filtrer `service = curation-bot` : cela écarte les événements d’invocation (par exemple `* * * * *`) et les spans techniques D1/fetch générés par Cloudflare. Afficher les colonnes **Message**, `event`, `itemId`, `activity`, `durationMs`, `httpStatus`, `errorType`. `curation.operation` est un attribut de span natif ; utiliser `operation` pour les logs applicatifs. La colonne Error de Cloudflare ne remplace pas notre champ `errorType` pour les erreurs rattrapées.
 
@@ -235,7 +235,7 @@ L’acceptation et la confirmation concernent Prismic ; le site Astro attend sa 
 
 ### Réconcilier une écriture incertaine
 
-Le parcours habituel se fait maintenant dans Telegram : `/retry` (ou `/retry u…`) ouvre une résolution guidée pour une erreur de publication isolée. Les nouveaux messages d’erreur proposent aussi **🛠 Débloquer dans Prismic**.
+Le parcours habituel se fait maintenant dans Telegram : `/retry` (ou `/retry 7`) ouvre une résolution guidée pour une erreur de publication isolée. Les nouveaux messages d’erreur proposent aussi **🛠 Débloquer dans Prismic**.
 
 - Le bot recherche les documents publiés par UID **et par URL de l’article**, y compris après renommage du slug. Une correspondance doit être confirmée avant réutilisation de son ID ; aucune création n’est déduite d’une absence de résultat.
 - Pour un brouillon non accessible à la Content API, répondre **au message de résolution** avec son URL d’édition Prismic. Le bot demande de confirmer la sélection, la langue et, pour une traduction, sa fiche d’origine.
@@ -297,7 +297,7 @@ Il chauffe les deux chemins, puis alterne cinq mesures de l’ancienne lecture c
 
 Le webhook anticipe les vérifications de disponibilité ; sans événement, le cron contrôle les IDs FR/EN environ 1, 3, 10, 30 et 60 minutes après l’envoi. Les vérifications sont bornées et ne bloquent pas les autres publications après HTTP 202. Un résultat absent et une erreur réseau restent distincts ; ni l’un ni l’autre ne prouve l’absence d’un brouillon.
 
-Après épuisement des contrôles, le suivi passe à `attention` et le bot ouvre automatiquement la réconciliation au prochain cron. Une réponse de publication perdue ouvre également ce dialogue. `/retry [id]` permet de l’ouvrir immédiatement, sans réarmer indéfiniment les mêmes lectures. Les choix nécessitant une écriture ou la libération d’un verrou incertain demandent une confirmation explicite. « Continuer la file » conserve la fiche et ses opérations, et avertit que des brouillons restants peuvent être publiés avec la prochaine sélection.
+Après épuisement des contrôles, le suivi passe à `attention` et le bot ouvre automatiquement la réconciliation au prochain cron. Une réponse de publication perdue ouvre également ce dialogue. `/retry [numéro]` permet de l’ouvrir immédiatement, sans réarmer indéfiniment les mêmes lectures. Les choix nécessitant une écriture ou la libération d’un verrou incertain demandent une confirmation explicite. « Continuer la file » conserve la fiche et ses opérations, et avertit que des brouillons restants peuvent être publiés avec la prochaine sélection.
 
 Les anciennes publications acceptées sont libérées de leur verrou par le cron au déploiement. Les publications inconnues restent soumises au dialogue : aucune relance automatique d’écriture. Aucun nouveau schéma D1 n’est nécessaire ; les sessions et audits utilisent les tables existantes.
 
@@ -305,9 +305,9 @@ Un lien validé qui attend la release commune est mis en attente avec `active=0`
 
 Même sans fiche active, `/status` indique la fiche qui détient le verrou en erreur et le nombre de liens validés qui attendent. `/retry` sans identifiant retrouve cette fiche ; une écriture sans réponse reste protégée jusqu’à réconciliation. `/cancel` explique alors le blocage et permet toujours de retirer un autre lien en attente avec son identifiant. `/queue` distingue cette intervention nécessaire d’une simple attente de disponibilité de Prismic.
 
-Quand la release est libérée, les liens déjà validés sont prioritaires sur les liens pas encore préparés. Ils repartent dans une nouvelle génération du workflow, en conservant leur validation et le journal existant. Le bot n’interrompt pas une proposition que l’utilisateur est en train de relire. Un lien validé en attente peut être annulé avec son bouton ou `/cancel u…` tant qu’aucune écriture de publication n’a commencé. `/retry u…` permet aussi de reprendre une erreur de publication isolée, et demande un accord explicite avant de retenter une écriture incertaine.
+Quand la release est libérée, les liens déjà validés sont prioritaires sur les liens pas encore préparés. Ils repartent dans une nouvelle génération du workflow, en conservant leur validation et le journal existant. Le bot n’interrompt pas une proposition que l’utilisateur est en train de relire. Un lien validé en attente peut être annulé avec son bouton ou `/cancel 7` tant qu’aucune écriture de publication n’a commencé. `/retry 7` permet aussi de reprendre une erreur de publication isolée, et demande un accord explicite avant de retenter une écriture incertaine.
 
-`/queue` affiche les titres ou, avant extraction, le domaine et le chemin du lien (sans ses paramètres). Les états sont regroupés en actions à effectuer, préparation, liens validés et mise en ligne. Huit liens sont affichés par page, avec navigation et actualisation du même message. `/queue 2` ouvre directement la deuxième page. Les liens publiés ou annulés sont exclus, les identifiants restent disponibles pour les commandes ciblées. Aucun changement de schéma n’est nécessaire.
+`/queue` affiche les titres ou, avant extraction, le domaine et le chemin du lien (sans ses paramètres). Les états sont regroupés en actions à effectuer, préparation, liens validés et mise en ligne. Huit liens sont affichés par page, avec navigation et actualisation du même message. `/queue 2` ouvre directement la deuxième page. Les liens publiés ou annulés sont exclus, les identifiants restent disponibles pour les commandes ciblées. La migration `0004_selection_codes.sql` ajoute les numéros réutilisables.
 
 Le bouton affichant le type actuel utilise le même remplacement de message que les sources. Le LLM renvoie `formatRanking` avec les sept types et leur probabilité dans le même appel que les textes. Les moins probables sont en haut, les plus probables en bas, puis **🧩 Autre** en dernier (le type reste obligatoire). Un clic actualise le type sans régénérer les textes, conserve le bouton pour changer d’avis et invalide l’accord précédent. Le choix manuel est conservé lors des corrections éditoriales suivantes. La classification distingue la nature de la page de son sujet : une analyse de version est un Article ; l’annonce officielle ou les release notes sont une Release. Aucun motif textuel supplémentaire n’est demandé au LLM.
 
@@ -418,7 +418,25 @@ les suivis existants conservent leur échéance et leur budget de vérifications
 - 📚 `/queue [page]` : file paginée, par exemple `/queue 2`.
 - 🧹 `/clear` : retirer les liens en attente avant toute écriture.
 - 🗑️ `/cancel [id]` : annuler une fiche avant publication.
-- 🔄 `/retry [id]` : reprendre ou ouvrir le dialogue de déblocage ; sans ID, privilégie le blocage de publication.
+- 🔄 `/retry [numéro]` : reprendre ou ouvrir le dialogue de déblocage ; sans ID, privilégie le blocage de publication.
 - ♻️ `/reset` : vider l’attente et arrêter la préparation active. Ne supprime pas les documents Prismic et ne retire pas une publication déjà envoyée.
 
 Les anciennes commandes françaises indiquent leur équivalent anglais sans exécuter d’action. Les emojis figurent dans les descriptions du menu, pas dans les noms de commande. Mettre à jour l’autocomplétion après déploiement avec `pnpm telegram:webhook commands`.
+
+### Numéros des liens dans Telegram
+
+Le bot dispose de 99 numéros précréés **1 à 99** : `/retry 7` reprend le lien 7 et `/cancel 7` demande son annulation. `/queue` et `/status` affichent ces numéros ; `/queue 2` reste la deuxième page de la file.
+
+L’attribution avance circulairement, en sautant les numéros occupés. Le champ `item_id` du numéro est remis à `NULL` lorsque le lien est publié ou annulé et que son workflow a libéré la fiche. Les erreurs, publications incertaines et attentes de confirmation gardent leur numéro. À 99 liens non terminés, le bot refuse un nouvel ajout et demande de terminer ou annuler un lien.
+
+Les boutons conservent l’identifiant technique du lien d’origine. Une commande saisie à la main vise le propriétaire **actuel** du numéro, même si elle est copiée depuis un ancien message. Les anciens identifiants `u…` restent acceptés pour le diagnostic. L’historique garde le numéro attribué, qui n’est donc pas unique dans `items`.
+
+Pour retrouver l’identifiant technique utilisé dans les logs, consulter D1 avec le chat concerné :
+
+```sql
+SELECT i.id, i.code, i.status, i.active
+FROM selection_numbers n JOIN items i ON i.id = n.item_id
+WHERE i.chat_id = 'CHAT_ID' AND n.number = 7;
+```
+
+Appliquer `pnpm --filter curation-bot db:remote` avant de déployer cette évolution. Les anciennes fiches non terminées reçoivent un numéro à leur prochaine lecture ; les anciennes fiches terminées conservent leur identifiant technique.

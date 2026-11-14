@@ -1,6 +1,7 @@
 import { InlineKeyboard } from 'grammy'
 
 import { type Item, type PublicationStage } from '@/domain/model'
+import { selectionLabel } from '@/domain/selection-code'
 import { publicationStarted } from '@/features/publication/machine'
 import { type Env } from '@/infrastructure/cloudflare/env'
 import { errorFields, log } from '@/infrastructure/observability/index'
@@ -109,9 +110,9 @@ export async function publicationNotice(
       text =
         '✅ Publication FR/EN acceptée par Prismic !\nLa file continue ; je vérifie la mise en ligne en arrière-plan.'
     } else if (stage === 'attention') {
-      text = `⚠️ La mise en ligne de ${item.state.draft?.fr.title ?? item.id} reste à confirmer.\n🔗 ${item.state.url}\nUtilise /retry ${item.id} pour vérifier ou choisir comment poursuivre.`
+      text = `⚠️ La mise en ligne de ${item.state.draft?.fr.title ?? selectionLabel(item)} reste à confirmer.\n🔗 ${item.state.url}\nUtilise /retry ${selectionLabel(item)} pour vérifier ou choisir comment poursuivre.`
     } else if (stage === 'unconfirmed') {
-      text = `⚠️ La réponse de publication manque pour ${item.id}. Je vais te proposer les actions de déblocage, sans recréer les documents.`
+      text = `⚠️ La réponse de publication manque pour ${selectionLabel(item)}. Je vais te proposer les actions de déblocage, sans recréer les documents.`
     } else {
       text = checklist.text
     }

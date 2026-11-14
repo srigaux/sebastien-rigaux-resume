@@ -1,5 +1,6 @@
 import { Composer } from 'grammy'
 
+import { SelectionQueueFull } from '@/domain/selection-code'
 import { dateInBrussels, linksIn } from '@/domain/urls'
 import { publicationStarted } from '@/features/publication/machine'
 import { type Env } from '@/infrastructure/cloudflare/env'
@@ -127,6 +128,12 @@ export function messages(env: Env) {
 
     if (urls.length) {
       const id = `u${ctx.update.update_id}`
+
+      if (!(await store.codes.hasCapacity(id, ctx.update.update_id))) {
+        await ctx.reply(new SelectionQueueFull().message)
+        return
+      }
+
       // Persist the receipt separately from mutable item checkpoints. A replay
       // reuses it, and the queue cannot start before the message ID is recorded.
       await ensureReceipt(
@@ -148,21 +155,32 @@ export function messages(env: Env) {
         },
         { replaceable: !item }
       )
-      const inserted = await store.enqueue(
-        `u${ctx.update.update_id}`,
-        ctx.update.update_id,
-        env.TELEGRAM_CHAT_ID,
-        {
-          publication: { value: 'idle', request: 'none' },
-          url: urls[0],
-          note: text,
-          selectedOn: dateInBrussels(new Date(message.date * 1000)),
-          revision: 1,
-          instructions: [],
-          ...(urls.length > 1 ? { choices: urls } : {}),
-        },
-        new Date(message.date * 1000).toISOString()
-      )
+      let inserted: boolean
+
+      try {
+        inserted = await store.enqueue(
+          `u${ctx.update.update_id}`,
+          ctx.update.update_id,
+          env.TELEGRAM_CHAT_ID,
+          {
+            publication: { value: 'idle', request: 'none' },
+            url: urls[0],
+            note: text,
+            selectedOn: dateInBrussels(new Date(message.date * 1000)),
+            revision: 1,
+            instructions: [],
+            ...(urls.length > 1 ? { choices: urls } : {}),
+          },
+          new Date(message.date * 1000).toISOString()
+        )
+      } catch (error) {
+        if (!(error instanceof SelectionQueueFull)) {
+          throw error
+        }
+
+        await ctx.reply(error.message)
+        return
+      }
 
       if (inserted) {
         log('item.queued', {

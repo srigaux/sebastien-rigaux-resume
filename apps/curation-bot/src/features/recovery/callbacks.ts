@@ -165,7 +165,7 @@ export async function recoveryCallback(
     await prompt(
       services,
       s,
-      `🔗 Réutiliser cette fiche ${doc.lang} pour ${s.itemId} ?\n${doc.uid ?? doc.id}\nJe compléterai cette fiche avec la proposition déjà validée, sans la recréer.`,
+      `🔗 Réutiliser cette fiche ${doc.lang} pour ${s.code ?? s.itemId} ?\n${doc.uid ?? doc.id}\nJe compléterai cette fiche avec la proposition déjà validée, sans la recréer.`,
       new RecoveryKeyboard().text(
         '✅ Oui, c’est cette fiche',
         callback(s, 'confirm')

@@ -1,6 +1,7 @@
 import { FormattedString as F } from '@grammyjs/parse-mode'
 
 import type { QueueRow } from '@/domain/projections'
+import { selectionLabel } from '@/domain/selection-code'
 
 import { type MessagePayload, join } from './message'
 
@@ -14,7 +15,7 @@ function label(row: QueueRow): [string, string] {
     if (row.publication_check_status === 'attention') {
       return [
         '⚠️ À résoudre',
-        `Action disponible dans le bot · /retry ${row.id}`,
+        `Action disponible dans le bot · /retry ${selectionLabel(row)}`,
       ]
     }
 
@@ -25,7 +26,10 @@ function label(row: QueueRow): [string, string] {
   }
 
   if (row.status === 'error') {
-    return ['⚠️ À reprendre', `Traitement en pause · /retry ${row.id}`]
+    return [
+      '⚠️ À reprendre',
+      `Traitement en pause · /retry ${selectionLabel(row)}`,
+    ]
   }
 
   if (row.status === 'waiting_publish_slot') {
@@ -107,7 +111,7 @@ export function queueMessage(rows: QueueRow[], page: number) {
   for (const row of rows) {
     const [group, status] = label(row)
     const entries = groups.get(group) ?? []
-    entries.push(join([F.b(title(row)), status, F.code(row.id)]))
+    entries.push(join([F.b(title(row)), status, F.code(selectionLabel(row))]))
     groups.set(group, entries)
   }
 

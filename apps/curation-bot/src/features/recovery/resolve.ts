@@ -36,7 +36,7 @@ export async function resolve(
     env.TELEGRAM_CHAT_ID,
     s.itemId
   )
-  const resumeNotice = recoveryResumeNotice(s.itemId, resumed)
+  const resumeNotice = recoveryResumeNotice(String(s.code ?? s.itemId), resumed)
 
   await prompt(services, s, resumeNotice)
   return true

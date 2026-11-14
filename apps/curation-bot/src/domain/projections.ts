@@ -1,5 +1,7 @@
 /** Projection de lecture paginée ; évite de restaurer un parcours pour afficher la file. */
 export type QueueRow = {
+  /** Référence courte affichée et saisie dans le chat, attribuée à la lecture pour les anciennes fiches. */
+  code?: number | null
   /** Identifiant de sélection utilisable dans les commandes de file. */
   id: string
   /** État enregistré, interprété par le propriétaire du cycle de vie. */

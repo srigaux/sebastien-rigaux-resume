@@ -2,6 +2,8 @@ import type { Item } from '@/domain/model'
 import type { QueueRow } from '@/domain/projections'
 import { stateSchema } from '@/domain/state'
 
+import { SelectionCodesRepository } from './selection-codes'
+
 /** Projections de file, réservations éditoriales et consommation atomique des actions. */
 export class SelectionsRepository {
   /** Injecte la connexion D1 sans l’exposer aux appelants. */
@@ -82,9 +84,9 @@ export class SelectionsRepository {
 
   /** Lit une page de la file et son compte total sans désérialiser les contextes métier complets. */
   async queue(chatId: string, pageSize: number, offset: number) {
-    return this.db
+    const rows = await this.db
       .prepare(
-        `SELECT i.id,i.status,i.active,json_extract(i.state,'$.draft.fr.title') AS title,
+        `SELECT i.id,i.code,i.status,i.active,json_extract(i.state,'$.draft.fr.title') AS title,
       json_extract(i.state,'$.url') AS url,p.status AS publication_check_status,
       COUNT(*) OVER() AS total_count,
       MAX(CASE WHEN (i.status='error' OR p.status IN ('unknown','attention')) AND EXISTS(SELECT 1 FROM publication_lock l WHERE l.item_id=i.id) THEN 1 ELSE 0 END) OVER() AS blocked
@@ -96,5 +98,13 @@ export class SelectionsRepository {
       )
       .bind(chatId, pageSize, offset)
       .all<QueueRow>()
+    const codes = new SelectionCodesRepository(this.db)
+    rows.results = await Promise.all(
+      rows.results.map(async (row) => ({
+        ...row,
+        code: row.code ?? (await codes.forItem(row.id)),
+      }))
+    )
+    return rows
   }
 }

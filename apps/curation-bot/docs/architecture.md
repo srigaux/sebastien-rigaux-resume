@@ -85,6 +85,7 @@ Le schéma D1 existant est conservé. `stateSchema` restaure les nouvelles exéc
 
 ```mermaid
 erDiagram
+  items |o--o| selection_numbers : "FK item_id SET NULL"
   items ||--o{ actions : "FK item_id"
   items ||--o| publication_checks : "FK item_id CASCADE"
   items ||..o{ messages : "lien logique"
@@ -92,7 +93,13 @@ erDiagram
   items ||..o| publication_lock : "lien logique"
   inbox ||..o{ actions : "update_id logique"
   items ||..o{ cache : "cles de session logiques"
+  selection_numbers {
+    INTEGER number PK "1 a 99"
+    TEXT item_id FK,UK "nullable"
+    INTEGER assigned_order
+  }
   items {
+    INTEGER code "1 a 99, historique non unique"
     TEXT id PK
     TEXT chat_id
     INTEGER update_id UK
@@ -116,7 +123,6 @@ erDiagram
     INTEGER lease_until
   }
   messages {
-    TEXT chat_id PK
     INTEGER message_id PK
     TEXT item_id
     INTEGER revision
@@ -171,3 +177,9 @@ Les requêtes d’un [`D1.batch`](https://developers.cloudflare.com/d1/worker-ap
 **Service :** définir une interface dans la fonctionnalité, implémenter l’adaptateur dans `infrastructure/`, puis injecter cet adaptateur au point d’assemblage. Tester timeout, réponse perdue et replay si le service écrit. Une réponse HTTP réussie ne suffit pas à établir une garantie d’idempotence.
 
 **TSDoc :** documenter chaque export, type nommé, champ de contrat et méthode publique. Les champs des schémas Zod portent la documentation des types inférés. Décrire le rôle, les unités, les invariants, les effets de bord et les limites de reprise ; ne pas répéter les types des arguments. Ajouter des commentaires inline pour expliquer les transactions, checkpoints ou gardes dont la raison n’est pas immédiate. `docs:check` contrôle aussi la présence de ces commentaires d’API.
+
+### Attribution des numéros Telegram
+
+`SelectionCodesRepository` possède le pool global `selection_numbers`, dont les 99 lignes sont créées par la migration. Le bot autorise un seul chat. Sa clé primaire est `number` ; `item_id` est unique, nullable et référence réellement `items.id` avec `ON DELETE SET NULL`. `assigned_order` conserve l’ordre d’attribution pour avancer circulairement de 1 à 99. `items.code` conserve le numéro historique, sans contrainte d’unicité.
+
+L’insertion d’une fiche, la réservation du numéro et sa copie dans `items.code` appartiennent au même batch D1 atomique. Le contrôle de capacité avant l’accusé Telegram est indicatif ; le batch revérifie la disponibilité pour les ajouts concurrents. Une file pleine n’insère aucune fiche orpheline. Le trigger `release_selection_number` met `item_id` à `NULL` dès qu’une fiche passe à `done` ou `cancelled` avec `active=0`, dans la transaction de cette mise à jour. Il conserve `assigned_order` pour poursuivre la rotation. Le chat est lu depuis `items`, sans duplication dans le pool. Les commandes résolvent le propriétaire actuel dans le chat ; les callbacks et workflows utilisent toujours `items.id`. Le cleanup conserve le pool et les numéros historiques.

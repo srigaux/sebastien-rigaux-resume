@@ -82,7 +82,7 @@ export async function recoveryReply(
   await prompt(
     services,
     s,
-    `🔗 ${id}\nConfirmes-tu que cette fiche correspond à ${s.itemId}, en ${request.lang}${translationLinkNotice} ?\nJe ne peux pas lire ce brouillon avec la Content API. Je réutiliserai son ID pour compléter la proposition validée. Vérifie qu’il n’existe pas un autre brouillon de cette sélection dans la release.`,
+    `🔗 ${id}\nConfirmes-tu que cette fiche correspond à ${s.code ?? s.itemId}, en ${request.lang}${translationLinkNotice} ?\nJe ne peux pas lire ce brouillon avec la Content API. Je réutiliserai son ID pour compléter la proposition validée. Vérifie qu’il n’existe pas un autre brouillon de cette sélection dans la release.`,
     new RecoveryKeyboard().text(
       '✅ Oui, réutiliser cette fiche',
       callback(s, 'confirm')

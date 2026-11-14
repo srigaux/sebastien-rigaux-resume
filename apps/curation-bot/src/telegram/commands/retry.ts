@@ -1,6 +1,7 @@
 import { type Context } from 'grammy'
 
 import type { Item } from '@/domain/model'
+import { selectionLabel } from '@/domain/selection-code'
 import { type Env } from '@/infrastructure/cloudflare/env'
 import { beginRecovery } from '@/infrastructure/cloudflare/recovery'
 import { SelectionsRepository } from '@/infrastructure/persistence/selections'
@@ -11,20 +12,36 @@ export async function retryCommand(env: Env, ctx: Context) {
   const store = new Store(env.DB)
   const item = await store.active(env.TELEGRAM_CHAT_ID)
   const text = ctx.message?.text ?? ctx.message?.caption ?? ''
-  const input = /^\/(cancel|retry)(?:@\w+)?(?:\s+(u\d+))?\s*$/i.exec(text)
+  const input = /^\/(cancel|retry)(?:@\w+)?(?:\s+(u\d+|[1-9]\d?))?\s*$/i.exec(
+    text
+  )
 
   if (!input) {
-    await ctx.reply('Usage : /cancel [id] ou /retry [id].')
+    await ctx.reply(
+      'Usage : /cancel [numéro] ou /retry [numéro], par exemple /retry 7.'
+    )
     return
   }
 
   const command = input[1].toLowerCase()
-  const cancelId = command === 'cancel' ? input[2] : undefined
+  const reference = input[2]
+  const referencedId = reference
+    ? await store.codes.resolve(env.TELEGRAM_CHAT_ID, reference)
+    : undefined
+
+  if (reference && !referencedId) {
+    await ctx.reply(
+      'Numéro inconnu ou lien terminé. Utilise /queue pour retrouver le numéro actuel.'
+    )
+    return
+  }
+
+  const cancelId = command === 'cancel' ? referencedId : undefined
 
   if (cancelId) {
     if (await store.cancelParked(env.TELEGRAM_CHAT_ID, cancelId)) {
       await ctx.reply(
-        `🗑 ${cancelId} est retiré de la file de publication. Les autres liens sont conservés.`
+        `🗑 ${(await store.codes.forItem(cancelId)) ?? cancelId} est retiré de la file de publication. Les autres liens sont conservés.`
       )
     } else if (item?.id === cancelId) {
       await store.addAction(ctx.update.update_id, item, {
@@ -42,7 +59,7 @@ export async function retryCommand(env: Env, ctx: Context) {
 
   if (command === 'retry') {
     let requestedId: string | undefined =
-      input[2] ?? (await store.publicationBlocker(env.TELEGRAM_CHAT_ID))?.id
+      referencedId ?? (await store.publicationBlocker(env.TELEGRAM_CHAT_ID))?.id
     requestedId ??= (
       await new SelectionsRepository(env.DB).nextRecoverable(
         env.TELEGRAM_CHAT_ID
@@ -60,7 +77,7 @@ export async function retryCommand(env: Env, ctx: Context) {
 
     if (check) {
       const verificationNotice = formatVerificationNotice(
-        check.id,
+        String((await store.codes.forItem(check.id)) ?? check.id),
         check.scheduled
       )
 
@@ -83,11 +100,16 @@ export async function retryCommand(env: Env, ctx: Context) {
           kind: 'resume',
           revision: item.state.revision,
         })
-        await ctx.reply(`🔄 Je reprends le traitement de ${requestedId}.`)
+        await ctx.reply(
+          `🔄 Je reprends le traitement de ${(await store.codes.forItem(requestedId)) ?? requestedId}.`
+        )
         return
       }
 
-      const resumeNotice = formatResumeNotice(requestedId, resumed)
+      const resumeNotice = formatResumeNotice(
+        String((await store.codes.forItem(requestedId)) ?? requestedId),
+        resumed
+      )
 
       await ctx.reply(resumeNotice)
       return
@@ -114,32 +136,32 @@ export async function retryCommand(env: Env, ctx: Context) {
 }
 
 /** Distingue une vérification réarmée d’un contrôle déjà en cours. */
-function formatVerificationNotice(id: string, scheduled: boolean) {
+function formatVerificationNotice(label: string, scheduled: boolean) {
   if (scheduled) {
-    return `🔎 Je relance une vérification limitée pour ${id}. Si les versions FR/EN sont en ligne, je libérerai automatiquement la file. Aucun brouillon n’est recréé et aucune demande de publication n’est renvoyée.`
+    return `🔎 Je relance une vérification limitée pour ${label}. Si les versions FR/EN sont en ligne, je libérerai automatiquement la file. Aucun brouillon n’est recréé et aucune demande de publication n’est renvoyée.`
   }
 
-  return `🔎 Une vérification de ${id} est déjà en cours.`
+  return `🔎 Une vérification de ${label} est déjà en cours.`
 }
 
 /** Explique le résultat de la demande de reprise sans promettre de nouvelle écriture. */
 function formatResumeNotice(
-  requestedId: string,
+  label: string,
   resumed: 'queued' | 'blocked' | undefined
 ) {
   if (resumed === 'queued') {
-    return `🔄 La reprise de ${requestedId} est enregistrée. Elle réutilisera les écritures déjà confirmées.`
+    return `🔄 La reprise de ${label} est enregistrée. Elle réutilisera les écritures déjà confirmées.`
   } else if (resumed === 'blocked') {
-    return `⚠️ ${requestedId} contient une écriture Prismic sans réponse certaine. Elle doit être réconciliée avant reprise. Les autres liens peuvent continuer à être préparés.`
+    return `⚠️ ${label} contient une écriture Prismic sans réponse certaine. Elle doit être réconciliée avant reprise. Les autres liens peuvent continuer à être préparés.`
   }
 
-  return `Aucune publication à reprendre pour ${requestedId}.`
+  return `Aucune publication à reprendre pour ${label}.`
 }
 
 /** Explique le verrou qui interdit une annulation directe. */
 function formatBlockedQueueNotice(blocker: Item | undefined) {
   if (blocker) {
-    return `🔒 La publication de ${blocker.id} est bloquée après le début de sa migration Prismic. Je ne peux pas l’annuler sans vérifier ses écritures.\n${blocker.state.error ?? 'Vérifie son état dans Prismic.'}\n\nLes autres liens sont conservés. Pour retirer un lien validé en attente, utilise /cancel suivi de son identifiant (/queue).`
+    return `🔒 La publication de ${selectionLabel(blocker)} est bloquée après le début de sa migration Prismic. Je ne peux pas l’annuler sans vérifier ses écritures.\n${blocker.state.error ?? 'Vérifie son état dans Prismic.'}\n\nLes autres liens sont conservés. Pour retirer un lien validé en attente, utilise /cancel suivi de son numéro (/queue).`
   }
 
   return '☕ Rien en cours pour le moment. Envoie-moi un lien pour commencer !'

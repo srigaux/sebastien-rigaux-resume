@@ -27,6 +27,8 @@ export const operationSchema = z.object({
 })
 /** Contrat d’une session de récupération restaurable, rattachée à une fiche, une génération et une révision. */
 export const sessionSchema = z.object({
+  /** Référence de chat de la fiche ; les anciennes sessions restent lisibles sans ce champ. */
+  code: z.number().int().min(1).max(99).optional(),
   /** Identifiant court de session qui invalide les boutons d’un dialogue précédent. */
   token: z.string(),
   /** Identifiant stable de la sélection concernée. */

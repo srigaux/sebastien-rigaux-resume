@@ -170,7 +170,7 @@ it('retrouve le verrou d’une publication inactive avec les commandes sans iden
     .mocked(fetch)
     .mock.calls.filter(([url]) => String(url).endsWith('sendMessage'))
     .map(([, init]) => JSON.parse(String(init?.body)).text)
-  expect(replies[0]).toContain('u967')
+  expect(replies[0]).toContain(`/retry ${await store.codes.forItem('u967')}`)
   expect(replies[0]).toContain('1 lien(s) validé(s)')
   expect(replies[1]).toContain('Je cherche')
   expect(replies[2]).toContain('ne peux pas l’annuler')
@@ -1138,4 +1138,35 @@ it('changes format in the same message, preserves text and rejects stale choices
       .flat()
       .map((b: { text: string }) => b.text)
   ).toContain('🧩 Autre')
+})
+
+it.each(['/cancel', '/retry'])(
+  'accepte le numéro de chat avec %s et conserve les clés techniques',
+  async (command) => {
+    telegramApi()
+    const store = new Store(env.DB)
+    const item = fixture('u880')
+    await store.enqueue(item.id, 880, '1', item.state, item.created_at)
+    await store.claim('1')
+    await handleUpdate(
+      env,
+      update(881, `${command} ${await store.codes.forItem(item.id)}`)
+    )
+    expect((await store.nextAction(item.id))?.action).toMatchObject({
+      kind: command === '/cancel' ? 'cancel' : 'resume',
+      revision: 1,
+    })
+  }
+)
+
+it('ne traite jamais un numéro inconnu comme une commande sans argument', async () => {
+  telegramApi()
+  const store = new Store(env.DB)
+  const item = fixture('u882')
+  await store.enqueue(item.id, 882, '1', item.state, item.created_at)
+  await store.claim('1')
+  await handleUpdate(env, update(883, '/cancel 99'))
+  await handleUpdate(env, update(884, '/retry 99'))
+  expect(await store.nextAction(item.id)).toBeUndefined()
+  expect((await store.get(item.id)).active).toBe(1)
 })

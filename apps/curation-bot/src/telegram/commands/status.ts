@@ -1,6 +1,7 @@
 import { type Context } from 'grammy'
 
 import type { Item } from '@/domain/model'
+import { selectionLabel } from '@/domain/selection-code'
 import { type Env } from '@/infrastructure/cloudflare/env'
 import { Store } from '@/infrastructure/persistence/store'
 
@@ -53,7 +54,7 @@ function formatCurrentWorkNotice(
   hasPendingConfirmation: boolean
 ) {
   if (item) {
-    return `${item.id} — ${item.status === 'waiting_publish_slot' ? 'prête, en attente de Prismic' : item.status}, version ${item.state.revision}${item.state.error ? `\n${item.state.error}` : ''}`
+    return `${selectionLabel(item)} — ${item.status === 'waiting_publish_slot' ? 'prête, en attente de Prismic' : item.status}, version ${item.state.revision}${item.state.error ? `\n${item.state.error}` : ''}`
   } else if (hasQueuedPublications) {
     return '📚 Aucune fiche en cours de préparation.'
   } else if (hasPendingConfirmation) {
@@ -66,7 +67,7 @@ function formatCurrentWorkNotice(
 /** Indique la fiche dont les écritures doivent être réconciliées. */
 function formatPublicationBlockerNotice(blocker: Item | undefined) {
   if (blocker && ['error', 'publication_pending'].includes(blocker.status)) {
-    return `\n\n🔒 Les publications attendent la résolution de ${blocker.id}.\n🔗 ${blocker.state.url}\n${blocker.state.error ?? 'Une écriture Prismic est en pause.'}\n/retry ${blocker.id}`
+    return `\n\n🔒 Les publications attendent la résolution de ${selectionLabel(blocker)}.\n🔗 ${blocker.state.url}\n${blocker.state.error ?? 'Une écriture Prismic est en pause.'}\n/retry ${selectionLabel(blocker)}`
   }
 
   return ''

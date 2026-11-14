@@ -151,6 +151,8 @@ export type State = z.infer<typeof stateSchema>
 
 /** Fiche D1 qui associe le contexte métier à sa révision d’exécution et à sa place dans la file. */
 export type Item = {
+  /** Référence courte de chat ; indépendante des clés techniques et absente des anciens instantanés. */
+  code?: number | null
   /** Identifiant stable de la sélection, dérivé de son update Telegram initial. */
   id: string
   /** Identifiant de l’update Telegram d’origine, utilisé pour la déduplication. */

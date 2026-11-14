@@ -2,6 +2,7 @@ import { FormattedString as F, fmt } from '@grammyjs/parse-mode'
 import { InlineKeyboard } from 'grammy'
 
 import { type Catalog, type Item } from '@/domain/model'
+import { selectionLabel } from '@/domain/selection-code'
 import { publicationStarted } from '@/features/publication/machine'
 import { type Env } from '@/infrastructure/cloudflare/env'
 import { Store } from '@/infrastructure/persistence/store'
@@ -86,7 +87,7 @@ export async function deliverPresentation(
     kb.text('Sans image', button(item, 'image', 'none'))
     const message = await sendText(
       env,
-      `Fiche ${item.id} — version ${item.state.revision}\nChoisissez une image extraite de la page :\n${choices.map((url, i) => `${i + 1}. ${url}`).join('\n')}`,
+      `Fiche ${selectionLabel(item)} — version ${item.state.revision}\nChoisissez une image extraite de la page :\n${choices.map((url, i) => `${i + 1}. ${url}`).join('\n')}`,
       kb
     )
     await remember(new Store(env.DB), item, message.message_id)
@@ -97,7 +98,7 @@ export async function deliverPresentation(
   const api = telegramApi(env.TELEGRAM_BOT_TOKEN, 'durable')
   const s = item.state
   const draft = s.draft
-  const header = `Fiche ${item.id} — version ${s.revision}`
+  const header = `Fiche ${selectionLabel(item)} — version ${s.revision}`
   const messages: string[] = []
 
   if (s.choices?.length) {
@@ -128,7 +129,7 @@ export async function deliverPresentation(
     // Errors must appear at the bottom of the chat, even when a resume keeps
     // the same revision. The attempt key makes durable step replays idempotent.
     const errorMessage = payload(
-      fmt`⚠️ Je n’ai pas pu terminer cette version.\n🔗 ${s.url}\n\n${s.error ?? 'Utilise /retry pour réessayer.'}\n\n${F.i(`Fiche ${item.id} — version ${s.revision}`)}`
+      fmt`⚠️ Je n’ai pas pu terminer cette version.\n🔗 ${s.url}\n\n${s.error ?? 'Utilise /retry pour réessayer.'}\n\n${F.i(`Fiche ${selectionLabel(item)} — version ${s.revision}`)}`
     )
     const key = `telegram:error:${item.id}:${attempt ?? `${item.generation}:${s.revision}`}`
     await ensureReceipt(store, key, item.id, () => {
