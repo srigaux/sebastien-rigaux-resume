@@ -32,7 +32,11 @@ export function normalizeUrl(value: string): string {
   url.hash = ''
 
   for (const key of [...url.searchParams.keys()]) {
-    if (/^utm_|^(fbclid|gclid|msclkid)$/i.test(key)) {
+    if (
+      /^(utm_|gad_|hsa_|mtm_|pk_)|^(fbclid|gclid|dclid|gbraid|wbraid|msclkid|ttclid|twclid|li_fat_id|srsltid|yclid|igshid|_ga|_gl|_hsenc|hsenc|_hsmi|hsctatracking|__hstc|__hssc|__hsfp|mc_cid|mc_eid|mkt_tok|vero_id|vero_conv|oly_anon_id|oly_enc_id|rb_clickid|irclickid|irgwc|awc|cjevent|affiliate_id|aff_id|affid|afftrack)$/i.test(
+        key
+      )
+    ) {
       url.searchParams.delete(key)
     }
   }
@@ -41,20 +45,19 @@ export function normalizeUrl(value: string): string {
   return url.href
 }
 
-/** Accepte une URL canonique suggérée uniquement si sa forme normalisée correspond au lien résolu. */
+/** Privilégie la canonique HTTP(S) déclarée, même inter-domaine ; revient au lien résolu si elle est invalide. */
 export function canonicalFor(resolved: string, hint: unknown): string {
-  try {
-    if (
-      typeof hint === 'string' &&
-      normalizeUrl(hint) === normalizeUrl(resolved)
-    ) {
-      return webUrl(hint)
-    }
-  } catch {
-    /* Keep resolved URL. */
-  }
+  const clean = normalizeUrl(resolved)
 
-  return resolved
+  try {
+    if (typeof hint !== 'string' || !hint.trim()) {
+      return clean
+    }
+
+    return normalizeUrl(new URL(hint, clean).href)
+  } catch {
+    return clean
+  }
 }
 
 /** Calcule la date civile de sélection dans le fuseau Europe/Brussels, indépendamment du fuseau du Worker. */
@@ -95,7 +98,7 @@ export function linksIn(text: string): string[] {
     ...new Set(
       found.flatMap((value) => {
         try {
-          return [webUrl(value)]
+          return [normalizeUrl(value)]
         } catch {
           return []
         }

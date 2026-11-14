@@ -151,6 +151,7 @@ export function proposalMessage(item: Item, cats: Catalog): MessagePayload {
 
   return join([
     linkHeading(item),
+    `🔗 ${s.url}`,
     ...revisionNotice,
     fmt`🇫🇷 ${F.b(draft.fr.title)}`,
     F.blockquote(formatted(telegramMarkdown(draft.fr.summary))),

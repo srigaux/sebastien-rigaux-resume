@@ -114,3 +114,9 @@ L’incident du 15 novembre 2026 a été confirmé dans le Workflow `u428355338-
 Une validation consommée atomiquement transfère désormais la publication à une nouvelle génération, immédiatement démarrée par le dispatch. La révision approuvée, les checkpoints et le journal sont conservés. Le cron peut achever le démarrage si le passage échoue après la rotation. La nouvelle génération affiche le suivi avant les lectures de catalogue. Les tests locaux vérifient ce transfert et la publication unique ; la limite réelle n’est appliquée que dans le runtime Cloudflare de production.
 
 Le motif `worker_subrequests` identifie cette limite et n’est pas retenté dans le même budget épuisé. Les diagnostics conservent leur génération d’origine. Les quotas sont documentés dans les [limites Workflows](https://developers.cloudflare.com/workflows/reference/limits/) ; multiplier les `step.do` ne garantit pas une nouvelle invocation.
+
+## Nettoyage des liens
+
+Les URL visibles et masquées sont nettoyées avant l’entrée dans la file et la déduplication : UTM/Google Ads, identifiants publicitaires, HubSpot, Mailchimp, Marketo, Matomo et paramètres explicites d’affiliation. Les paramètres ambigus (`ref`, `source`, `id`) restent conservés. Le message original reste disponible comme note éditoriale.
+
+Après extraction, l’URL finale renvoyée par Context.dev est nettoyée à nouveau. Une canonique relative ou absolue HTTP(S) valide est privilégiée, même si son domaine, son chemin ou ses paramètres diffèrent. La destination retenue est affichée dans la proposition avant validation humaine. En l’absence de canonique valide, l’URL finale est conservée. Cette sélection ne déclenche pas une seconde extraction réseau.

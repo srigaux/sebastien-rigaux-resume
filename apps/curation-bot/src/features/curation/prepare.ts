@@ -104,7 +104,7 @@ export async function advance(
       return true
     })
     s.extractionKey = key
-    // Never let a canonical silently remove functional query parameters.
+    // La destination canonique est affichée dans la proposition avant validation.
     s.url = canonicalFor(extraction.url, extraction.metadata.canonicalUrl)
     await checkpoint(services, step, `${prefix}-checkpoint-extraction`, item)
   }

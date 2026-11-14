@@ -361,13 +361,13 @@ it('un choix d’image invalide l’accord et conserve la source choisie', async
   expect(item.state.sourceUid).toBe('javascript-weekly')
 })
 
-it('une canonique ne supprime pas les paramètres fonctionnels', () => {
+it('une canonique déclarée peut retirer les paramètres du lien initial', () => {
   expect(
     canonicalFor(
       'https://example.com/article?lang=fr',
       'https://example.com/article'
     )
-  ).toBe('https://example.com/article?lang=fr')
+  ).toBe('https://example.com/article')
   expect(
     canonicalFor(
       'https://example.com/article?utm_source=news',

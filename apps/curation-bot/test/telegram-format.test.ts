@@ -261,3 +261,11 @@ it('ne confirme les étapes de publication que sur des checkpoints enregistrés'
   expect(text).toContain('✅ Enregistrement des textes')
   expect(text).not.toContain('✅ Publication dans Prismic')
 })
+
+it('affiche la destination retenue dans la proposition à valider', () => {
+  const item = fixture()
+  item.state.url = 'https://other.example/canonical?lang=fr'
+  expect(proposalMessage(item, cats).text).toContain(
+    '🔗 https://other.example/canonical?lang=fr'
+  )
+})
