@@ -500,7 +500,8 @@ it('affiche la progression avant OpenAI sans envoyer d’image ni créer de cibl
   expect(order).not.toContain('editMessageMedia')
   expect(order).toContain('sendChatAction')
   expect(
-    (await env.DB.prepare('SELECT * FROM messages').all()).results
+    (await env.DB.prepare("SELECT * FROM messages WHERE role='proposal'").all())
+      .results
   ).toHaveLength(0)
   expect((await store.get(item.id)).state.previewImageKey).toBeUndefined()
   await present(env, item, cats)

@@ -22,6 +22,7 @@ beforeEach(async () => {
       'publication_checks',
       'actions',
       'messages',
+      'telegram_links',
       'items',
       'inbox',
       'operations',

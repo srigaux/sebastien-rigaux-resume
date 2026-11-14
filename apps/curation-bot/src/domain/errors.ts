@@ -1,5 +1,7 @@
 import type { ReasonCode } from '@/domain/error-reasons'
 
+import type { Diagnostic } from './diagnostic'
+
 /** Produit un message affichable sans divulguer un corps de requête, un secret ou une erreur brute de SDK. */
 export function errorText(error: unknown): string {
   // Do not expose credentials, SDK request bodies, or raw provider responses in the chat.
@@ -7,11 +9,14 @@ export function errorText(error: unknown): string {
     return error.message
   }
 
-  return 'Le service a rencontré une erreur. Utilisez /retry ; consultez les journaux avec l’identifiant de la fiche.'
+  return 'Le service a rencontré une erreur. Utilise /retry ; consulte les journaux avec l’identifiant de la fiche.'
 }
 
 /** Erreur métier dont le message peut être présenté à l’utilisateur. */
 export class BotError extends Error {
+  /** Diagnostic original conservé lors des reprises durables. */
+  diagnostic?: Diagnostic
+
   /** Associe un message affichable à un motif de diagnostic stable. */
   constructor(
     message: string,

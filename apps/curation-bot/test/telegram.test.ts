@@ -87,12 +87,12 @@ it.each([false, true])(
     const generation = calls.find(
       (c) =>
         c.method === 'editMessageText' &&
-        String(c.body.text).includes('⏳ Rédaction')
+        String(c.body.text).includes('Étape : Rédaction')
     )!
-    expect(generation.body.text).toContain('✅ Lecture de l’article')
+    expect(generation.body.text).toContain('Étape : Rédaction')
     expect(
       calls.filter((c) =>
-        String(c.body.text).includes('⏳ Lecture de l’article')
+        String(c.body.text).includes('Étape : Lecture de l’article')
       )
     ).toHaveLength(1)
     item.state.draft = fixture().state.draft
@@ -100,7 +100,7 @@ it.each([false, true])(
     await analysisNotice(env, item, 'tags')
     expect(
       calls.some((c) =>
-        String(c.body.text).includes('⏳ Recherche et résolution des tags')
+        String(c.body.text).includes('Étape : Recherche et résolution des tags')
       )
     ).toBe(true)
     item.state.needsRevision = false
@@ -110,14 +110,18 @@ it.each([false, true])(
         ['sendPhoto', 'sendDocument', 'editMessageMedia'].includes(c.method)
       )
     ).toBe(false)
-    const final = calls.filter((c) => c.method === 'editMessageText').at(-1)!
+    const final = calls
+      .filter((c) => String(c.body.text).includes('🇫🇷'))
+      .at(-1)!
     expect(final.body.text).toContain('🇫🇷')
-    expect(final.body.message_id).toBe(generation.body.message_id)
     expect(
       calls.some(
-        (c) => c.method === 'editMessageText' && c.body.message_id === 42
+        (c) =>
+          c.method === 'editMessageText' &&
+          c.body.message_id === generation.body.message_id &&
+          String(c.body.text).includes('prête à relire')
       )
-    ).toBe(!queued)
+    ).toBe(true)
   }
 )
 
@@ -137,7 +141,7 @@ it('une erreur de progression Telegram n’interrompt pas l’analyse et une ann
   const calls = receiptApi()
   await analysisNotice(env, item, 'extract')
   await analysisNotice(env, item, 'paused')
-  expect(calls.at(-1)!.body.text).toContain('⚠️ Lecture de l’article')
+  expect(calls.at(-1)!.body.text).toContain('Étape : Lecture de l’article')
   await analysisNotice(env, item, 'cancelled')
   expect(calls.at(-1)!.body.reply_markup.inline_keyboard).toStrictEqual([])
 })
@@ -205,7 +209,9 @@ it('envoie une nouvelle erreur après chaque reprise, sans modifier une ancienne
     calls.filter(([url]) => String(url).endsWith('editMessageText'))
   ).toHaveLength(0)
   const sent = calls.find(([url]) => String(url).endsWith('sendMessage'))!
-  expect(JSON.parse(String(sent[1]?.body)).text).toContain(item.state.url)
+  expect(JSON.parse(String(sent[1]?.body)).text).toContain(
+    item.state.draft!.fr.title
+  )
 })
 
 function telegramApi() {
@@ -274,7 +280,9 @@ it('accepte une réponse à la bonne version et refuse une approbation sans réf
   await store.enqueue(item.id, 100, '1', item.state, item.created_at)
   await store.claim('1')
   await store.save(item, 'review')
-  await env.DB.prepare('INSERT INTO messages VALUES(?,?,?,?)')
+  await env.DB.prepare(
+    'INSERT INTO messages(chat_id,message_id,item_id,revision) VALUES(?,?,?,?)'
+  )
     .bind('1', 10, item.id, 1)
     .run()
   await handleUpdate(env, update(302, 'oui'))
@@ -293,7 +301,9 @@ it('n’enregistre pas une ancienne réponse et déduplique les callbacks', asyn
   await store.enqueue(item.id, 100, '1', item.state, item.created_at)
   await store.claim('1')
   await store.save(item, 'review')
-  await env.DB.prepare('INSERT INTO messages VALUES(?,?,?,?)')
+  await env.DB.prepare(
+    'INSERT INTO messages(chat_id,message_id,item_id,revision) VALUES(?,?,?,?)'
+  )
     .bind('1', 10, item.id, 1)
     .run()
   await handleUpdate(env, update(304, 'Insiste sur les performances.', 10))
@@ -338,7 +348,7 @@ it('présente les textes sans envoyer les médias, y compris lors des correction
         result: {
           message_id: ++messageId,
           date: 1,
-          chat: { id: 1, type: 'private' },
+          chat: { id: 1, type: 'private', first_name: 'Bot' },
         },
       })
     })
@@ -386,6 +396,7 @@ it('présente les textes sans envoyer les médias, y compris lors des correction
   ).toStrictEqual([
     '🔎 Choisir la source',
     '🗒️ Article',
+    '✍️ Corriger',
     '🗑 Annuler',
     '🚀 Publier',
   ])
@@ -477,7 +488,7 @@ function receiptApi(mode: 'normal' | 'deleted' | 'network' = 'normal') {
             ? body.message_id
             : ++serial,
           date: 1,
-          chat: { id: 1, type: 'private' },
+          chat: { id: 1, type: 'private', first_name: 'Bot' },
           text: body.text,
         },
       })
@@ -504,9 +515,12 @@ it('replaces the durable receipt with the proposal, tolerates replay and keeps r
   item.state.media = { failures: [] }
   item.state.sourceUid = null
   await present(env, item, cats)
-  const edited = calls.find((call) => call.method === 'editMessageText')!
+  const edited = calls.find(
+    (call) =>
+      call.method === 'sendMessage' && String(call.body.text).includes('🇫🇷')
+  )!
   expect(edited.body).toMatchObject({
-    message_id: 1001,
+    chat_id: '1',
     entities: expect.any(Array),
     text: expect.stringContaining('🇫🇷'),
   })
@@ -517,25 +531,26 @@ it('replaces the durable receipt with the proposal, tolerates replay and keeps r
   ).toStrictEqual([
     '🔎 Choisir la source',
     '🗒️ Article',
+    '✍️ Corriger',
     '🗑 Annuler',
     '🚀 Publier',
   ])
   await present(env, item, cats) // Telegram already has this exact proposal.
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
+  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(2)
   expect(
     (await env.DB.prepare('SELECT message_id,revision FROM messages').all())
       .results
-  ).toStrictEqual([{ message_id: 1001, revision: 1 }])
+  ).toStrictEqual([{ message_id: 1002, revision: 1 }])
   item.state.revision = 2
   item.state.revisionNote = 'Titres raccourcis.'
   await present(env, item, cats)
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(2)
+  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(3)
   expect(
     calls.filter((call) => call.method === 'editMessageText')
-  ).toHaveLength(2)
+  ).toHaveLength(1)
   // The workflow owns persistence; presenters only return delivery metadata.
   await store.save(item)
-  await handleUpdate(env, update(502, 'valider', 1001))
+  await handleUpdate(env, update(502, 'valider', 1002))
   expect(await store.nextAction(item.id)).toBeUndefined()
 })
 
@@ -664,17 +679,17 @@ it('acknowledges each correction once and replaces that receipt with the new rev
   item.state.revisionNote = 'Titres raccourcis.'
   item.status = 'review'
   await present(env, item, cats)
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
+  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(2)
   expect(
-    calls.find((call) => call.method === 'editMessageText')!.body
+    calls.filter((call) => call.method === 'sendMessage').at(-1)!.body
   ).toMatchObject({
-    message_id: 1001,
+    chat_id: '1',
     text: expect.stringContaining('Version 2 — Titres raccourcis.'),
   })
   expect(
     (await env.DB.prepare('SELECT message_id,revision FROM messages').all())
       .results
-  ).toStrictEqual([{ message_id: 1001, revision: 2 }])
+  ).toStrictEqual([{ message_id: 1002, revision: 2 }])
 })
 
 it('vide l’attente du chat sans toucher à la fiche active ni aux nouveaux liens', async () => {
@@ -800,10 +815,14 @@ it('retire uniquement les claviers de la fiche, sans supprimer les messages ni l
   const item = fixture('u800')
   await store.enqueue(item.id, 800, '1', item.state, item.created_at)
   await store.enqueue('u801', 801, '1', item.state, item.created_at)
-  await env.DB.prepare('INSERT INTO messages VALUES(?,?,?,?)')
+  await env.DB.prepare(
+    'INSERT INTO messages(chat_id,message_id,item_id,revision) VALUES(?,?,?,?)'
+  )
     .bind('1', 800, item.id, 1)
     .run()
-  await env.DB.prepare('INSERT INTO messages VALUES(?,?,?,?)')
+  await env.DB.prepare(
+    'INSERT INTO messages(chat_id,message_id,item_id,revision) VALUES(?,?,?,?)'
+  )
     .bind('1', 801, 'u801', 1)
     .run()
   await clearItemButtons(env, item)
@@ -822,7 +841,9 @@ it('une erreur de retrait de clavier ne bloque pas le traitement', async () => {
   const item = fixture('u810')
   const store = new Store(env.DB)
   await store.enqueue(item.id, 810, '1', item.state, item.created_at)
-  await env.DB.prepare('INSERT INTO messages VALUES(?,?,?,?)')
+  await env.DB.prepare(
+    'INSERT INTO messages(chat_id,message_id,item_id,revision) VALUES(?,?,?,?)'
+  )
     .bind('1', 810, item.id, 1)
     .run()
   vi.stubGlobal(
@@ -845,11 +866,11 @@ it('réutilise le message de publication lors d’une reprise et le remplace par
   const calls = vi.mocked(fetch).mock.calls
   expect(
     calls.filter(([url]) => String(url).endsWith('/sendMessage'))
-  ).toHaveLength(1)
+  ).toHaveLength(2)
   const edited = calls.find(([url]) => String(url).endsWith('/editMessageText'))
   expect(JSON.parse(String(edited?.[1]?.body))).toMatchObject({
     message_id: 999,
-    text: expect.stringContaining('C’est publié'),
+    text: expect.stringContaining('Publication FR/EN confirmée'),
   })
 })
 
@@ -938,15 +959,15 @@ it('édite le même message à chaque étape sans répéter une étape inchangé
   const calls = vi.mocked(fetch).mock.calls
   expect(
     calls.filter(([url]) => String(url).endsWith('/sendMessage'))
-  ).toHaveLength(1)
+  ).toHaveLength(2)
   const edits = calls
     .filter(([url]) => String(url).endsWith('/editMessageText'))
     .map(([, init]) => JSON.parse(String(init?.body)))
   expect(edits).toHaveLength(5)
   expect(edits.every((body) => body.message_id === 999)).toBe(true)
-  expect(edits.at(-1).text).toContain('C’est publié')
+  expect(edits.at(-1).text).toContain('Publication FR/EN confirmée')
   expect(edits[2].text).toContain('30 s')
-  expect(edits[3].text).toContain('Publication en pause')
+  expect(edits[3].text).toContain('Publication interrompue')
 })
 
 it('un échec Telegram de progression ne fait pas échouer une opération Prismic', async () => {
@@ -1169,4 +1190,116 @@ it('ne traite jamais un numéro inconnu comme une commande sans argument', async
   await handleUpdate(env, update(884, '/retry 99'))
   expect(await store.nextAction(item.id)).toBeUndefined()
   expect((await store.get(item.id)).active).toBe(1)
+})
+
+function uxCallback(id: number, data: string, messageId: number): Update {
+  return {
+    update_id: id,
+    callback_query: {
+      id: `ux-${id}`,
+      from: { id: 1, is_bot: false, first_name: 'User' },
+      chat_instance: 'test',
+      data,
+      message: {
+        message_id: messageId,
+        date: 1,
+        chat: { id: 1, type: 'private', first_name: 'Bot' },
+      },
+    },
+  }
+}
+
+it('relie le suivi au message source et refuse de le traiter comme une proposition', async () => {
+  const calls = receiptApi()
+  const event = update(1201, 'https://example.com/article')
+  event.message!.message_id = 47
+  await handleUpdate(env, event)
+  const store = new Store(env.DB)
+  const item = (await store.claim('1'))!
+  const { analysisNotice } = await import('@/telegram/presenters/progress')
+  await analysisNotice(env, item, 'extract')
+  const followup = calls.filter((c) => c.method === 'sendMessage').at(-1)!
+  expect(followup.body.reply_parameters).toStrictEqual({
+    message_id: 47,
+    allow_sending_without_reply: true,
+  })
+  const receipt = JSON.parse(
+    (await store.operation(`telegram:followup:${item.id}`))!.response!
+  )
+  item.state.draft = fixture().state.draft
+  await store.save(item, 'review')
+  await handleUpdate(env, update(1202, 'valider', receipt.messageId))
+  expect(await store.nextAction(item.id)).toBeUndefined()
+  await presentTagProposal(env, item, tagCatalog)
+  const proposal = calls.filter((c) => c.method === 'sendMessage').at(-1)!
+  expect(proposal.body.reply_parameters.message_id).toBe(receipt.messageId)
+})
+
+it('guide la correction et refuse ensuite une réponse à cette ancienne révision', async () => {
+  const calls = receiptApi()
+  const store = new Store(env.DB)
+  const item = fixture('u1203')
+  await store.enqueue(item.id, 1203, '1', item.state, item.created_at)
+  await store.claim('1')
+  await store.save(item, 'review')
+  await handleUpdate(env, uxCallback(1204, `correct:${item.id}:1`, 47))
+  const prompt = calls.find((c) => c.body.reply_markup?.force_reply)!
+  expect(prompt.body.reply_parameters.message_id).toBe(47)
+  const receipt = JSON.parse(
+    (await store.operation(`telegram:correction-prompt:${item.id}:1`))!
+      .response!
+  )
+  await handleUpdate(
+    env,
+    update(1205, 'Raccourcis le titre.', receipt.messageId)
+  )
+  expect((await store.nextAction(item.id))?.action.kind).toBe('revise')
+  item.state.revision = 2
+  await store.save(item, 'review')
+  await handleUpdate(env, update(1206, 'Autre correction', receipt.messageId))
+  expect(
+    (await env.DB.prepare('SELECT COUNT(*) AS count FROM actions').first())
+      ?.count
+  ).toBe(1)
+})
+
+it('garde les détails d’un incident après changement de version sans créer un message', async () => {
+  const calls = receiptApi()
+  const store = new Store(env.DB)
+  const item = fixture('u1207')
+  item.status = 'error'
+  item.state.error = 'HTTP 503'
+  await store.enqueue(item.id, 1207, '1', item.state, item.created_at)
+  await store.save(item, 'error')
+  await presentTagProposal(env, item, tagCatalog, 'incident-1')
+  const receipt = JSON.parse(
+    (await store.operation(`telegram:error:${item.id}:incident-1`))!.response!
+  )
+  item.state.revision = 2
+  item.state.error = 'Autre incident'
+  await store.save(item, 'error')
+  await handleUpdate(
+    env,
+    uxCallback(1208, 'diagnostic:show', receipt.messageId)
+  )
+  const expanded = calls.filter((c) => c.method === 'editMessageText').at(-1)!
+  expect(expanded.body.text).toContain('HTTP 503')
+  expect(expanded.body.text).not.toContain('Autre incident')
+  expect(expanded.body.entities[0].type).toBe('pre')
+  expect(calls.filter((c) => c.method === 'sendMessage')).toHaveLength(1)
+})
+
+it('affiche /status avec un numéro ou depuis le bouton de la file', async () => {
+  const calls = receiptApi()
+  const store = new Store(env.DB)
+  const item = fixture('u1209')
+  await store.enqueue(item.id, 1209, '1', item.state, item.created_at)
+  await handleUpdate(env, update(1210, '/status 1'))
+  expect(
+    calls.filter((c) => c.method === 'sendMessage').at(-1)!.body.text
+  ).toContain('#1')
+  await handleUpdate(env, uxCallback(1211, `status:${item.id}`, 47))
+  expect(
+    calls.filter((c) => c.method === 'sendMessage').at(-1)!.body.text
+  ).toContain('En attente de préparation')
 })

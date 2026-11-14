@@ -3,6 +3,7 @@ import { type Api, InlineKeyboard } from 'grammy'
 import { type Catalog, type Item } from '@/domain/model'
 import { log } from '@/infrastructure/observability/index'
 import type { Store } from '@/infrastructure/persistence/store'
+import { conversationReply } from '@/telegram/client/conversation'
 import { isMissingMessage, isNotModified } from '@/telegram/client/errors'
 import { remember } from '@/telegram/client/messages'
 import {
@@ -13,6 +14,7 @@ import {
 import { proposalMessage, tagProposalText } from '@/telegram/presenters/format'
 import { keyboard } from '@/telegram/presenters/keyboards'
 
+import { linkHeading } from './labels'
 import { type MessagePart, chunks, message as payload } from './message'
 
 /** Livre les détails des tags puis la proposition complète, découpée si nécessaire. Le dernier fragment porte seul le clavier de validation. */
@@ -24,28 +26,43 @@ export async function sendProposal(
   content?: MessagePart,
   markup?: InlineKeyboard
 ) {
+  if (!content) {
+    await updateFollowupForReview(item, store, api)
+  }
+
   const tagProposals: NonNullable<
     NonNullable<Item['state']['draft']>['newTags']
   > = content ? [] : (item.state.draft?.newTags ?? [])
 
   for (const [index, tag] of tagProposals.entries()) {
     const detailKey = `tag-detail:${item.id}:${item.state.revision}:${index}`
-    await ensureReceipt(store, detailKey, item.id, () =>
+    await ensureReceipt(store, detailKey, item.id, async () =>
       api.sendMessage(item.chat_id, tagProposalText(tag), {
+        ...(await conversationReply(store, item)),
+        disable_notification: true,
         link_preview_options: { is_disabled: true },
       })
     )
     const detailReceipt = await readReceiptKey(store, detailKey)
 
     if (detailReceipt) {
-      await remember(store, item, detailReceipt.messageId)
+      await store.messages.rememberMessage(
+        item.chat_id,
+        detailReceipt.messageId,
+        item.id,
+        item.state.revision,
+        'auxiliary'
+      )
     }
   }
 
   const parts = chunks(content ?? proposalMessage(item, cats))
+  const parent = await store.telegramLinks.get(item.id)
+  const oldReceipt = await readReceiptKey(store, `telegram:receipt:${item.id}`)
   const baseKey =
-    item.state.revisionReceiptKey ??
-    (await processingReceiptKey(store, item.id))
+    !parent.origin && oldReceipt
+      ? await processingReceiptKey(store, item.id)
+      : `telegram:proposal:${item.id}:${item.generation}:${item.state.revision}`
   let last = 0
 
   for (const [index, part] of parts.entries()) {
@@ -89,6 +106,7 @@ export async function deliverProposalChunk(
     receipt.kind !== 'media' &&
     (receipt.revision === undefined || receipt.revision === item.state.revision)
   const options = {
+    ...(await conversationReply(store, item)),
     entities: payload(content).entities,
     link_preview_options: { is_disabled: true },
     reply_markup: markup,
@@ -160,4 +178,36 @@ export async function deliverProposalChunk(
   }
 
   return message.message_id
+}
+
+/** Signale la relecture dans le suivi existant sans créer de notification auxiliaire. */
+async function updateFollowupForReview(item: Item, store: Store, api: Api) {
+  const key = `telegram:followup:${item.id}`
+  const receipt = await readReceiptKey(store, key)
+
+  if (!receipt) {
+    return
+  }
+
+  const text = `${linkHeading(item)}\n👀 Version ${item.state.revision} prête à relire.\nUtilise la proposition ci-dessous pour corriger ou publier.`
+
+  if (receipt.text === text) {
+    return
+  }
+
+  try {
+    await api.editMessageText(item.chat_id, receipt.messageId, text, {
+      reply_markup: new InlineKeyboard(),
+    })
+    await store.completed(key, { ...receipt, text })
+    await store.telegramLinks.progress(item.id, {
+      phase: 'preparation',
+      stage: 'review',
+      text,
+    })
+  } catch (error) {
+    if (!isMissingMessage(error) && !isNotModified(error)) {
+      log('telegram.review_progress.failed', { itemId: item.id }, 'warn')
+    }
+  }
 }

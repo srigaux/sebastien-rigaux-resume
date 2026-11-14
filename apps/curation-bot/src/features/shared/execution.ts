@@ -1,3 +1,5 @@
+import type { Diagnostic } from '@/domain/diagnostic'
+
 /** Durable execution port, implemented by Cloudflare Workflows. */
 export type Steps = {
   /** Exécute et mémorise un effet sous un nom déterministe ; son résultat doit être sérialisable. */
@@ -17,7 +19,7 @@ export type Steps = {
     callback: () => Promise<T>
   ): Promise<T>
   /** Planifie une attente durable sans conserver de timer en mémoire dans le Worker. */
-  sleep(name: string, duration: number): Promise<void>
+  sleep(name: string, duration: number, diagnostic?: Diagnostic): Promise<void>
 }
 /** Désactive les retries implicites du SDK ; la politique métier gère les délais et le budget de reprise. */
 export const stepConfig = {

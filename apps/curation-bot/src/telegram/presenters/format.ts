@@ -6,6 +6,7 @@ import type { Catalog, Draft, Item, PublicationStage } from '@/domain/model'
 import type { TagProposal } from '@/domain/tags'
 import { publicationAccepted } from '@/features/publication/machine'
 
+import { linkHeading } from './labels'
 import { type MessagePayload, formatted, join, message } from './message'
 
 /** Ordre d’affichage des étapes de préparation dans la progression Telegram. */
@@ -47,17 +48,7 @@ export function analysisText(
     analysisHeading,
     item.state.url,
     '',
-    ...labels.map((label, index) => {
-      const analysisStepIcon = formatAnalysisStepIcon(
-        index,
-        current,
-        Boolean(item.state.media?.failures.length),
-        paused,
-        cancelled
-      )
-
-      return `${analysisStepIcon} ${label}`
-    }),
+    `Étape : ${labels[current]}`,
     ...pausedNotice,
   ].join('\n')
 }
@@ -155,10 +146,11 @@ export function proposalMessage(item: Item, cats: Catalog): MessagePayload {
     : []
 
   const missingMediaNotice = s.media?.failures.length
-    ? ['', '⚠️ Un média est indisponible. Réessayez ou confirmez son omission.']
+    ? ['', '⚠️ Un média est indisponible. Réessaie ou confirme son omission.']
     : []
 
   return join([
+    linkHeading(item),
     ...revisionNotice,
     fmt`🇫🇷 ${F.b(draft.fr.title)}`,
     F.blockquote(formatted(telegramMarkdown(draft.fr.summary))),
@@ -247,16 +239,21 @@ export function publicationChecklist(
     Boolean(item.state.media?.image)
   )
 
-  const currentIndex = publicationRows.findIndex(([key]) => key === current)
   const done = new Set(previousDone)
 
-  for (let i = 0; i < currentIndex; i++) {
-    const key = publicationRows[i][0]
+  // Les IDs viennent de checkpoints réussis, jamais de la position dans la liste.
+  if (item.state.mediaIds?.image) {
+    done.add('image')
+  }
 
-    // Verification can reconcile an uncertain publish without an acknowledgement.
-    if (key !== 'publish' || publicationAccepted(item.state)) {
-      done.add(key)
-    }
+  if (item.state.mediaIds?.icon) {
+    done.add('icon')
+  }
+
+  if (item.state.publishedIds?.length === 2) {
+    done.add('create-fr')
+    done.add('create-en')
+    done.add('content')
   }
 
   if (publicationAccepted(item.state)) {
@@ -305,33 +302,6 @@ function formatAnalysisHeading(paused: boolean, cancelled: boolean) {
   }
 
   return '🔎 Je prépare ta sélection…'
-}
-
-/** Indique le résultat ou la progression d’une étape d’analyse. */
-function formatAnalysisStepIcon(
-  stepIndex: number,
-  currentIndex: number,
-  hasMediaFailures: boolean,
-  paused: boolean,
-  cancelled: boolean
-) {
-  if (stepIndex < currentIndex) {
-    if (analysisStages[stepIndex] === 'media' && hasMediaFailures) {
-      return '⚠️'
-    }
-
-    return '✅'
-  } else if (stepIndex === currentIndex) {
-    if (paused) {
-      return '⚠️'
-    } else if (cancelled) {
-      return '▫️'
-    }
-
-    return '⏳'
-  }
-
-  return '▫️'
 }
 
 /** Regroupe les étapes techniques dans les lignes du suivi de publication. */

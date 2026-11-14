@@ -10,10 +10,10 @@ export class MessagesRepository {
   async replyTarget(chatId: string, messageId: number) {
     return this.db
       .prepare(
-        'SELECT item_id,revision FROM messages WHERE chat_id=? AND message_id=?'
+        'SELECT item_id,revision,role FROM messages WHERE chat_id=? AND message_id=?'
       )
       .bind(chatId, messageId)
-      .first<{ item_id: string; revision: number }>()
+      .first<{ item_id: string; revision: number; role: string }>()
   }
 
   /** Enregistre un reçu connu sans remplacer celui déjà acquis lors d’un premier passage. */
@@ -37,22 +37,30 @@ export class MessagesRepository {
     chatId: string,
     messageId: number,
     itemId: string,
-    revision: number
+    revision: number,
+    role:
+      | 'proposal'
+      | 'progress'
+      | 'correction'
+      | 'diagnostic'
+      | 'auxiliary' = 'proposal'
   ) {
     return this.db
       .prepare(
-        'INSERT OR REPLACE INTO messages(chat_id,message_id,item_id,revision) VALUES(?,?,?,?)'
+        'INSERT OR REPLACE INTO messages(chat_id,message_id,item_id,revision,role) VALUES(?,?,?,?,?)'
       )
-      .bind(chatId, messageId, itemId, revision)
+      .bind(chatId, messageId, itemId, revision, role)
       .run()
   }
 
   /** Liste les messages de la fiche dont les claviers peuvent être retirés. */
   async itemMessages(chatId: string, itemId: string) {
     return this.db
-      .prepare('SELECT message_id FROM messages WHERE chat_id=? AND item_id=?')
+      .prepare(
+        'SELECT message_id,role FROM messages WHERE chat_id=? AND item_id=?'
+      )
       .bind(chatId, itemId)
-      .all<{ message_id: number }>()
+      .all<{ message_id: number; role: string }>()
   }
 
   /** Actualise le reçu du message de progression réutilisé pendant l’analyse. */

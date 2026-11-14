@@ -58,7 +58,11 @@ function remote(mode: 'ready' | 'missing' | 'partial' | 'unauthorized') {
       const url = String(input)
 
       if (url.includes('api.telegram.org')) {
-        if (String(init?.body).includes('C’est publié')) {
+        if (
+          url.endsWith('/sendMessage') &&
+          String(init?.body).includes('Publication FR/EN confirmée') &&
+          !JSON.parse(String(init?.body)).disable_notification
+        ) {
           successes++
         }
 

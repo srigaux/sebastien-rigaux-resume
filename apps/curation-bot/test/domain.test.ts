@@ -242,7 +242,12 @@ describe('politique durable de réessai', () => {
       )
     ).rejects.toThrow()
     expect(calls).toStrictEqual([0, 1, 2])
-    expect(step.sleep).toHaveBeenNthCalledWith(1, 'read-backoff-0', 40_000)
+    expect(step.sleep).toHaveBeenNthCalledWith(
+      1,
+      'read-backoff-0',
+      40_000,
+      expect.objectContaining({ attempt: 1, maxAttempts: 3 })
+    )
     expect(step.sleep).toHaveBeenCalledTimes(2)
     expect(step.do).toHaveBeenCalledWith(
       'read-0',

@@ -11,10 +11,16 @@ import { MessagesRepository } from './messages'
 import { PublicationRepository } from './publication'
 import { SelectionCodesRepository } from './selection-codes'
 import { SelectionsRepository } from './selections'
+import { TelegramLinksRepository } from './telegram-links'
 
 /** Façade de persistance des fiches et des garde-fous de concurrence ; conserve la connexion D1 privée. */
 export class Store {
-  /** Repository des références courtes utilisables dans le chat. */
+  /** Références Telegram indépendantes des checkpoints métier. */
+  get telegramLinks() {
+    return new TelegramLinksRepository(this.db)
+  }
+
+  /** Attribution des numéros réutilisables. */
   get codes() {
     return new SelectionCodesRepository(this.db)
   }

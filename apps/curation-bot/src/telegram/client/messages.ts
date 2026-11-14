@@ -56,7 +56,10 @@ export async function clearItemButtons(env: Env, item: Item) {
   for (const message of messages.results) {
     try {
       await api.editMessageReplyMarkup(item.chat_id, message.message_id, {
-        reply_markup: { inline_keyboard: [] },
+        reply_markup:
+          message.role === 'diagnostic'
+            ? new InlineKeyboard().text('Détails techniques', 'diagnostic:show')
+            : new InlineKeyboard([]),
       })
     } catch (error) {
       if (isNotModified(error) || isMissingMessage(error)) {

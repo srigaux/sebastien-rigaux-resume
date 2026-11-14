@@ -10,6 +10,6 @@ export async function helpCommand(_env: Env, ctx: Context) {
       .map((entry) => `/${entry.command} — ${entry.description}`)
       .join(
         '\n'
-      )}\n\n/reset conserve une publication déjà commencée : utilise /retry pour la vérifier. Aucun document Prismic publié n’est supprimé. /start affiche aussi cet accueil. Exemples : /queue 2 · /retry 7 · /cancel 7. Une réponse de publication perdue ouvre un dialogue de déblocage.`
+      )}\n\n/reset conserve une publication déjà commencée : utilise /retry pour la vérifier. Aucun document Prismic publié n’est supprimé. /start affiche aussi cet accueil. Exemples : /queue 2 · /status 7 · /retry 7 · /cancel 7. Une réponse de publication perdue ouvre un dialogue de déblocage.`
   )
 }

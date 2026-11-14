@@ -39,6 +39,7 @@ it('keeps a source chooser and ranks all sources without attributing one', () =>
     )
   ).toStrictEqual([
     ['🔎 Choisir la source', '🗒️ Article'],
+    ['✍️ Corriger'],
     ['🗑 Annuler', '🚀 Publier'],
   ])
   expect(
@@ -87,8 +88,8 @@ it('affiche les médias terminés, la fiche FR en cours et les étapes suivantes
     failures: [],
   }
   const checklist = publicationChecklist(item, 'create-fr')
-  expect(checklist.text).toContain('✅ Import de l’image')
-  expect(checklist.text).toContain('✅ Import de l’icône du site')
+  expect(checklist.text).toContain('▫️ Import de l’image')
+  expect(checklist.text).toContain('▫️ Import de l’icône du site')
   expect(checklist.text).toContain('⏳ Création de la fiche FR 🇫🇷')
   expect(checklist.text).toContain('▫️ Création de la fiche EN 🇬🇧')
   expect(checklist.text).toContain('▫️ Publication dans Prismic')
@@ -98,7 +99,7 @@ it('affiche les médias terminés, la fiche FR en cours et les étapes suivantes
     checklist.done,
     checklist.stage
   )
-  expect(paused.text).toContain('✅ Import de l’image')
+  expect(paused.text).toContain('▫️ Import de l’image')
   expect(paused.text).toContain('⚠️ Création de la fiche FR')
   expect(paused.text).toContain('nouveau message ci-dessous')
 })
@@ -112,7 +113,7 @@ it('omet les médias absents et ne coche pas une demande de publication encore i
     '⏱ 30 s écoulées.'
   )
   expect(pending.text).not.toContain('Import de l’')
-  expect(pending.text).toContain('✅ Enregistrement des textes')
+  expect(pending.text).toContain('▫️ Enregistrement des textes')
   expect(pending.text).toContain('▫️ Publication dans Prismic')
   expect(pending.text).toContain('⏳ Vérification des deux versions')
   expect(pending.text).toContain('30 s')
@@ -199,7 +200,7 @@ it('shows revision notes, all resource formats, duplicate links and progress', (
   item.state.revision = 2
   item.state.revisionNote = 'Titres raccourcis.'
   expect(proposalMessage(item, cats).text).toMatch(
-    /^Version 2 — Titres raccourcis\./
+    /Version 2 — Titres raccourcis\./
   )
 
   for (const format of formats) {
@@ -228,7 +229,7 @@ it('shows revision notes, all resource formats, duplicate links and progress', (
     url: 'https://example.com/selection',
   })
   expect(analysisText(item, 'tags')).toContain(
-    '✅ Rédaction des titres et résumés FR/EN'
+    'Étape : Recherche et résolution des tags'
   )
 })
 it('splits long messages without losing text, entities or surrogate pairs, including captions', () => {
@@ -250,4 +251,13 @@ it('splits long messages without losing text, entities or surrogate pairs, inclu
       { type: 'text_link', offset: 0, length: 10, url: 'https://example.com' },
     ],
   })
+})
+
+it('ne confirme les étapes de publication que sur des checkpoints enregistrés', () => {
+  const item = fixture()
+  item.state.publishedIds = ['fr', 'en']
+  const text = publicationChecklist(item, 'publish').text
+  expect(text).toContain('✅ Création de la fiche FR')
+  expect(text).toContain('✅ Enregistrement des textes')
+  expect(text).not.toContain('✅ Publication dans Prismic')
 })

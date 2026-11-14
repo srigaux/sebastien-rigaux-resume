@@ -96,3 +96,13 @@ Une nouvelle intégration doit déclarer si elle peut écrire et comment une ré
 Avant le déploiement, appliquer `pnpm --filter curation-bot db:remote`, qui inclut `0004_selection_codes.sql`. Cette migration additive ajoute `items.code` et `selection_numbers` ; elle ne modifie aucun contenu externe. La migration précrée les 99 numéros uniques du pool global ; le bot autorise un seul chat. Vérifier que la base compte au maximum 99 fiches non terminées ou encore actives. Les anciennes fiches reçoivent leur numéro à la lecture, sans conversion de leur état métier.
 
 Les numéros 1–99 sont réutilisés circulairement après fin et libération du workflow. Une publication en attente ou incertaine conserve son numéro. Le cleanup ne supprime ni le pool ni les références historiques. Pour les logs et les outils de réconciliation, utiliser l’identifiant technique `items.id`, retrouvé par jointure avec `selection_numbers` (exemple dans le README). Un numéro historique seul ne suffit pas à identifier une ancienne fiche.
+
+## Livraison de l’UX Telegram
+
+Appliquer `0005_telegram_ux.sql` avec `pnpm --filter curation-bot db:remote` **avant** de déployer le Worker. Cette migration additive conserve les anciens messages et reçus. Aucun réglage BotFather de sujets n’est requis : la conversation reste un chat privé unique. Les anciennes fiches sans message source utilisent des messages non rattachés.
+
+Vérification manuelle après déploiement : envoyer un lien, vérifier le suivi silencieux et la proposition séparée, utiliser « Corriger », répondre à la question, puis vérifier le refus d’une réponse à l’ancienne version. `/status 7` et les boutons de `/queue` doivent retrouver le même lien. Après publication, une seule notification annonce la confirmation dans Prismic ; elle ne certifie pas le déploiement du site.
+
+Les tests locaux simulent erreurs fournisseur, messages supprimés, rejeux et erreurs Telegram. Ne pas provoquer une écriture incertaine en production pour vérifier l’interface. « Détails techniques » affiche le diagnostic de l’incident sélectionné : `itemId`, génération, trace, requête et stack disponible. Les champs absents sont explicitement indiqués ; les secrets et corps SDK restent exclus.
+
+Les étapes silencieuses sont éditées, les moments nécessitant une action et la confirmation finale créent un message. La déduplication repose sur les reçus connus ; un envoi Telegram réussi dont la réponse est perdue avant l’écriture D1 peut encore être dupliqué, faute de transaction entre ces deux services.

@@ -1,6 +1,7 @@
 import type { ReasonCode } from '@/domain/error-reasons'
 import { BotError, MediaRejected } from '@/domain/errors'
 import type { Steps } from '@/features/shared/execution'
+import { captureDiagnostic } from '@/infrastructure/observability/diagnostic'
 import { errorFields, log } from '@/infrastructure/observability/index'
 
 /** Réexporte le port d’exécution durable sans exposer le SDK aux fonctionnalités. */
@@ -135,6 +136,16 @@ export async function retry<T>(
           )
           return {
             ok: false as const,
+            diagnostic: {
+              ...captureDiagnostic(e, name),
+              cause:
+                e instanceof BotError
+                  ? captureDiagnostic(e, name).cause
+                  : error.message,
+              reasonCode: error.reasonCode,
+              attempt: attempt + 1,
+              maxAttempts: 3,
+            },
             errorType: errorFields(e).errorType,
             message: error.message,
             retryable: error.retryable,
@@ -167,14 +178,18 @@ export async function retry<T>(
       )
 
       if (result.mediaFilename) {
-        throw new MediaRejected(result.mediaFilename)
+        const rejected = new MediaRejected(result.mediaFilename)
+        rejected.diagnostic = result.diagnostic
+        throw rejected
       }
 
-      throw new BotError(
+      const failure = new BotError(
         result.message,
         result.reasonCode,
         typeof result.httpStatus === 'number' ? result.httpStatus : undefined
       )
+      failure.diagnostic = result.diagnostic
+      throw failure
     }
 
     timedOut ||= result.timeout
@@ -183,7 +198,7 @@ export async function retry<T>(
       [5000, 15000][attempt] * (0.8 + random() * 0.4)
     )
     log('retry.scheduled', { operation: name, attempt: attempt + 2, delayMs })
-    await step.sleep(`${name}-backoff-${attempt}`, delayMs)
+    await step.sleep(`${name}-backoff-${attempt}`, delayMs, result.diagnostic)
   }
 
   throw new Error('Unreachable')

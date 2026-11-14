@@ -17,6 +17,10 @@ export async function queueView(env: Env, page: number) {
   const { text, entities, pages } = queueMessage(rows.results, page)
   const kb = new InlineKeyboard()
 
+  for (const row of rows.results) {
+    kb.text(`Détails #${row.code ?? row.id}`, `status:${row.id}`).row()
+  }
+
   if (page > 1) {
     kb.text('← Précédents', `queue:${page - 1}`)
   }

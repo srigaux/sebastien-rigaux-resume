@@ -190,7 +190,7 @@ it('libère la file dès l’acceptation sans attendre le contrôle cron des deu
 
         if (
           url.endsWith('/editMessageText') &&
-          body.text?.includes('C’est publié')
+          body.text?.includes('Publication FR/EN confirmée')
         ) {
           // The assertion checks this specific mocked provider request.
           // eslint-disable-next-line vitest/no-conditional-expect
@@ -322,7 +322,6 @@ it('libère la file dès l’acceptation sans attendre le contrôle cron des deu
 
     for (const text of [
       '⏳ Création de la fiche FR',
-      '✅ Création de la fiche FR',
       '⏳ Création de la fiche EN',
       '⏳ Enregistrement des textes',
       '⏳ Publication dans Prismic',
@@ -471,7 +470,7 @@ it('interrompt un Retry-After de 15 minutes pour annuler sans attendre ni appele
     await first.waitForStepResult({
       name: 'u903/g0-c0/image-0-backoff-0-notify-wait',
     })
-    expect(sent.some((text) => text.includes('15 minute(s)'))).toBe(true)
+    expect(sent.some((text) => text.includes('Reprise à'))).toBe(true)
     await store.addAction(905, await store.get(item.id), {
       kind: 'cancel',
       revision: 1,

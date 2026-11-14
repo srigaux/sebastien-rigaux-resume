@@ -6,6 +6,7 @@ import { publicationStarted } from '@/features/publication/machine'
 import { type Env } from '@/infrastructure/cloudflare/env'
 import { log } from '@/infrastructure/observability/index'
 import { Store } from '@/infrastructure/persistence/store'
+import { TelegramLinksRepository } from '@/infrastructure/persistence/telegram-links'
 import { ensureReceipt, receiptKey } from '@/telegram/client/receipts'
 
 /** Interprète liens, corrections et réponses à une proposition, en conservant la référence de révision et la déduplication des actions. */
@@ -68,10 +69,17 @@ export function messages(env: Env) {
       return
     }
 
+    if (reply && !['proposal', 'correction'].includes(reply.role)) {
+      await ctx.reply(
+        'Pour corriger ce lien, réponds à sa dernière proposition ou utilise « Corriger ».'
+      )
+      return
+    }
+
     if (/^\s*(valider|publier|oui)\s*[.!]?$/i.test(text)) {
       if (!item || !reply) {
         await ctx.reply(
-          'Utilisez le bouton 🚀 Publier ou répondez « valider » au message de la dernière proposition.'
+          'Utilise le bouton 🚀 Publier ou répondez « valider » au message de la dernière proposition.'
         )
         return
       }
@@ -151,7 +159,13 @@ export function messages(env: Env) {
               '🔖 Bien reçu ! Je prépare ta proposition.' as const
           }
 
-          return ctx.reply(queuedLinkNotice)
+          return ctx.reply(queuedLinkNotice, {
+            reply_parameters: {
+              message_id: message.message_id,
+              allow_sending_without_reply: true,
+            },
+            disable_notification: true,
+          })
         },
         { replaceable: !item }
       )
@@ -180,6 +194,10 @@ export function messages(env: Env) {
 
         await ctx.reply(error.message)
         return
+      }
+
+      if (inserted || (await store.get(id).catch(() => undefined))) {
+        await new TelegramLinksRepository(env.DB).origin(id, message.message_id)
       }
 
       if (inserted) {

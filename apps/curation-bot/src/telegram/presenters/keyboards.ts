@@ -81,6 +81,10 @@ export function keyboard(item: Item, cats: Catalog): InlineKeyboard {
       .row()
   }
 
+  if (showApproval) {
+    kb.text('✍️ Corriger', `correct:${item.id}:${item.state.revision}`).row()
+  }
+
   if (
     canAction(item, cats, { kind: 'cancel', revision: item.state.revision })
   ) {

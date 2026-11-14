@@ -1,12 +1,12 @@
-import { FormattedString as F, fmt } from '@grammyjs/parse-mode'
+import { FormattedString as F } from '@grammyjs/parse-mode'
 import { InlineKeyboard } from 'grammy'
 
 import { type Catalog, type Item } from '@/domain/model'
 import { selectionLabel } from '@/domain/selection-code'
-import { publicationStarted } from '@/features/publication/machine'
 import { type Env } from '@/infrastructure/cloudflare/env'
 import { Store } from '@/infrastructure/persistence/store'
 import { telegramApi } from '@/telegram/client/api'
+import { conversationReply } from '@/telegram/client/conversation'
 import { remember, sendText } from '@/telegram/client/messages'
 import { ensureReceipt, readReceiptKey } from '@/telegram/client/receipts'
 import { duplicateMessage, proposalMessage } from '@/telegram/presenters/format'
@@ -18,7 +18,8 @@ import {
 } from '@/telegram/presenters/keyboards'
 import { sendProposal } from '@/telegram/presenters/proposal'
 
-import { join, message as payload } from './message'
+import { incidentFor, incidentKeyboard, incidentMessage } from './diagnostic'
+import { join } from './message'
 
 /** Présente le choix de format dans la proposition existante et mémorise la référence du message affiché. */
 export async function formatMenu(env: Env, item: Item, cats: Catalog) {
@@ -87,7 +88,7 @@ export async function deliverPresentation(
     kb.text('Sans image', button(item, 'image', 'none'))
     const message = await sendText(
       env,
-      `Fiche ${selectionLabel(item)} — version ${item.state.revision}\nChoisissez une image extraite de la page :\n${choices.map((url, i) => `${i + 1}. ${url}`).join('\n')}`,
+      `Fiche ${selectionLabel(item)} — version ${item.state.revision}\nChoisis une image extraite de la page :\n${choices.map((url, i) => `${i + 1}. ${url}`).join('\n')}`,
       kb
     )
     await remember(new Store(env.DB), item, message.message_id)
@@ -128,34 +129,35 @@ export async function deliverPresentation(
   } else if (item.status === 'error') {
     // Errors must appear at the bottom of the chat, even when a resume keeps
     // the same revision. The attempt key makes durable step replays idempotent.
-    const errorMessage = payload(
-      fmt`⚠️ Je n’ai pas pu terminer cette version.\n🔗 ${s.url}\n\n${s.error ?? 'Utilise /retry pour réessayer.'}\n\n${F.i(`Fiche ${selectionLabel(item)} — version ${s.revision}`)}`
-    )
+    const incident = incidentFor(item)
+    const errorMessage = incidentMessage(incident)
     const key = `telegram:error:${item.id}:${attempt ?? `${item.generation}:${s.revision}`}`
+    const reply = await conversationReply(store, item)
     await ensureReceipt(store, key, item.id, () => {
-      let recoveryButtons
-
-      if (publicationStarted(s)) {
-        recoveryButtons = {
-          reply_markup: new InlineKeyboard().text(
-            '🛠 Débloquer dans Prismic',
-            `recover-open:${item.id}`
-          ),
-        }
-      } else {
-        recoveryButtons = {}
-      }
-
       return api.sendMessage(item.chat_id, errorMessage.text, {
         entities: errorMessage.entities,
         link_preview_options: { is_disabled: true },
-        ...recoveryButtons,
+        ...reply,
+        reply_markup: incidentKeyboard(incident),
       })
     })
     const receipt = await readReceiptKey(store, key)
 
     if (receipt) {
-      await remember(store, item, receipt.messageId)
+      await store.messages.rememberMessage(
+        item.chat_id,
+        receipt.messageId,
+        item.id,
+        item.state.revision,
+        'diagnostic'
+      )
+      await store.messages.recordReceipt(
+        `telegram:incident:${item.chat_id}:${receipt.messageId}`,
+        item.id,
+        'telegram.incident',
+        JSON.stringify(incident),
+        new Date().toISOString()
+      )
     }
 
     return

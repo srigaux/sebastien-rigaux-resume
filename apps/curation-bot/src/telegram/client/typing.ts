@@ -66,6 +66,7 @@ export function typingSteps(env: Env, chatId: string, step: Steps): Steps {
   return {
     do: (name, config, callback) =>
       step.do(name, config, () => withTyping(env, chatId, callback)),
-    sleep: (name, duration) => step.sleep(name, duration),
+    sleep: (name, duration, diagnostic) =>
+      step.sleep(name, duration, diagnostic),
   }
 }

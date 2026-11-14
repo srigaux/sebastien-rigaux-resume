@@ -86,6 +86,7 @@ Le schéma D1 existant est conservé. `stateSchema` restaure les nouvelles exéc
 ```mermaid
 erDiagram
   items |o--o| selection_numbers : "FK item_id SET NULL"
+  items ||--o| telegram_links : "FK item_id CASCADE"
   items ||--o{ actions : "FK item_id"
   items ||--o| publication_checks : "FK item_id CASCADE"
   items ||..o{ messages : "lien logique"
@@ -93,6 +94,11 @@ erDiagram
   items ||..o| publication_lock : "lien logique"
   inbox ||..o{ actions : "update_id logique"
   items ||..o{ cache : "cles de session logiques"
+  telegram_links {
+    TEXT item_id PK,FK
+    INTEGER origin_message_id
+    TEXT progress "JSON"
+  }
   selection_numbers {
     INTEGER number PK "1 a 99"
     TEXT item_id FK,UK "nullable"
@@ -123,6 +129,8 @@ erDiagram
     INTEGER lease_until
   }
   messages {
+    TEXT chat_id PK
+    TEXT role
     INTEGER message_id PK
     TEXT item_id
     INTEGER revision
@@ -183,3 +191,42 @@ Les requêtes d’un [`D1.batch`](https://developers.cloudflare.com/d1/worker-ap
 `SelectionCodesRepository` possède le pool global `selection_numbers`, dont les 99 lignes sont créées par la migration. Le bot autorise un seul chat. Sa clé primaire est `number` ; `item_id` est unique, nullable et référence réellement `items.id` avec `ON DELETE SET NULL`. `assigned_order` conserve l’ordre d’attribution pour avancer circulairement de 1 à 99. `items.code` conserve le numéro historique, sans contrainte d’unicité.
 
 L’insertion d’une fiche, la réservation du numéro et sa copie dans `items.code` appartiennent au même batch D1 atomique. Le contrôle de capacité avant l’accusé Telegram est indicatif ; le batch revérifie la disponibilité pour les ajouts concurrents. Une file pleine n’insère aucune fiche orpheline. Le trigger `release_selection_number` met `item_id` à `NULL` dès qu’une fiche passe à `done` ou `cancelled` avec `active=0`, dans la transaction de cette mise à jour. Il conserve `assigned_order` pour poursuivre la rotation. Le chat est lu depuis `items`, sans duplication dans le pool. Les commandes résolvent le propriétaire actuel dans le chat ; les callbacks et workflows utilisent toujours `items.id`. Le cleanup conserve le pool et les numéros historiques.
+
+## Conversation Telegram
+
+`telegram_links` conserve le message source (un `message_id`, jamais un `update_id`) et la projection de progression, indépendamment de `items.state`. La FK vers `items` est réelle avec suppression en cascade. `messages.role` distingue `progress`, `proposal`, `correction`, `diagnostic` et `auxiliary` ; seuls les deux rôles éditoriaux peuvent servir de cible de correction ou de validation. Les messages antérieurs gardent le rôle `proposal` pour compatibilité.
+
+Les reçus du journal `operations` identifient le suivi par lien, les propositions par génération/révision et les notifications finales par lien. Un incident conserve un instantané indépendant de la dernière erreur de la fiche, indexé par chat et message Telegram : recycler un numéro ne change jamais les détails d’un ancien incident. Les callbacks métier revalident toujours l’état et la révision.
+
+Le domaine définit `Diagnostic`, sans dépendance à Telegram ou Cloudflare. L’adaptateur extrait les métadonnées avant la sérialisation d’une étape : fournisseur, opération, classe, HTTP, tentative, requête et pile nettoyée. Les corps et headers SDK ne sont pas copiés. Une erreur sans cause sûre affiche son type et ses métadonnées plutôt que son message brut.
+
+```mermaid
+sequenceDiagram
+  participant U as Utilisateur
+  participant T as Telegram
+  participant W as Worker / Workflow
+  participant D as D1
+  U->>T: Envoi du lien
+  T->>W: message_id + update_id
+  W->>D: Fiche, message source et reçu
+  W->>T: Suivi silencieux en réponse au lien
+  loop Étapes réellement exécutées
+    W->>T: Éditer le suivi
+  end
+  W->>T: Nouvelle proposition en réponse au suivi
+  U->>W: Bouton Corriger
+  W->>D: Reçu de question lié à la révision
+  W->>T: Question ForceReply
+  U->>W: Correction en réponse
+  W->>D: Vérifier rôle, fiche et révision
+  W->>T: Nouvelle version à relire
+  alt Échec
+    W->>D: Instantané du diagnostic
+    W->>T: Erreur avec actions et détails
+    U->>W: Détails techniques
+    W->>T: Éditer le même message d’erreur
+  else Confirmation FR et EN
+    W->>T: Mettre à jour le suivi
+    W->>T: Notification finale dédupliquée
+  end
+```

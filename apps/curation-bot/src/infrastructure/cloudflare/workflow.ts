@@ -16,6 +16,7 @@ import { advance, stepConfig } from '@/infrastructure/cloudflare/curation'
 import { dispatchQueue } from '@/infrastructure/cloudflare/dispatch'
 import type { Env } from '@/infrastructure/cloudflare/env'
 import { type Steps, retry } from '@/infrastructure/cloudflare/retry'
+import { captureDiagnostic } from '@/infrastructure/observability/diagnostic'
 import {
   errorFields,
   log,
@@ -66,7 +67,7 @@ export class CurationWorkflow extends WorkflowEntrypoint<
     const store = new Store(this.env.DB)
     const step: Steps = {
       do: (name, config, callback) => observed.do(name, config, callback),
-      sleep: async (name, duration) => {
+      sleep: async (name, duration, diagnostic) => {
         const notify = duration >= 30_000 && name.includes('-backoff-')
         const notice = async (delay?: number) => {
           try {
@@ -74,7 +75,8 @@ export class CurationWorkflow extends WorkflowEntrypoint<
               this.env,
               await store.get(event.payload.id),
               name,
-              delay
+              delay,
+              diagnostic
             )
           } catch (error) {
             log('telegram.retry_notice.failed', errorFields(error), 'warn')
@@ -158,6 +160,7 @@ export class CurationWorkflow extends WorkflowEntrypoint<
       } catch (error) {
         moveCuration(item, 'FAILED')
         item.state.error = errorText(error)
+        item.state.diagnostic = captureDiagnostic(error, prefix)
 
         await step.do(
           `${prefix}-notify-advance-failed`,
@@ -300,6 +303,7 @@ export class CurationWorkflow extends WorkflowEntrypoint<
       } catch (error) {
         moveCuration(item, 'FAILED')
         item.state.error = errorText(error)
+        item.state.diagnostic = captureDiagnostic(error, prefix)
 
         await step.do(
           `${prefix}-notify-action-failed`,

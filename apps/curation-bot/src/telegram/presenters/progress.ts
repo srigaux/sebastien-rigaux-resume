@@ -1,168 +1,131 @@
 import { InlineKeyboard } from 'grammy'
 
-import { type Item, type PublicationStage } from '@/domain/model'
+import type { Diagnostic } from '@/domain/diagnostic'
+import type { Item, PublicationStage } from '@/domain/model'
 import { selectionLabel } from '@/domain/selection-code'
 import { publicationStarted } from '@/features/publication/machine'
-import { type Env } from '@/infrastructure/cloudflare/env'
+import type { Env } from '@/infrastructure/cloudflare/env'
+import { operationProvider } from '@/infrastructure/observability/diagnostic'
 import { errorFields, log } from '@/infrastructure/observability/index'
 import { Store } from '@/infrastructure/persistence/store'
+import { TelegramLinksRepository } from '@/infrastructure/persistence/telegram-links'
 import { telegramApi } from '@/telegram/client/api'
-import { isMissingMessage, isNotModified } from '@/telegram/client/errors'
-import { remember } from '@/telegram/client/messages'
+import { conversationReply } from '@/telegram/client/conversation'
 import { ensureReceipt, readReceiptKey } from '@/telegram/client/receipts'
+
+import { recordProgress, updateFollowup } from './followup'
 import {
   type AnalysisStage,
   analysisText,
   publicationChecklist,
-} from '@/telegram/presenters/format'
-import { button } from '@/telegram/presenters/keyboards'
-import { sendProposal } from '@/telegram/presenters/proposal'
+} from './format'
+import { button } from './keyboards'
+import { linkHeading } from './labels'
 
-/** Annonce une attente de retry puis la reprise en réutilisant le même reçu, sans ajouter de politique de retry Telegram. */
+/** Annonce une attente automatique dans le suivi, sans ajouter de notification. */
 export async function retryWaitNotice(
   env: Env,
   item: Item,
   name: string,
-  delayMs?: number
+  delayMs?: number,
+  diagnostic?: Diagnostic
 ) {
-  const store = new Store(env.DB)
-  const api = telegramApi(env.TELEGRAM_BOT_TOKEN, 'durable')
-  const key = `telegram:retry-wait:${item.id}:${name}`
+  const repo = new TelegramLinksRepository(env.DB)
+  const previous = (await repo.get(item.id)).progress
 
-  if (delayMs !== undefined) {
-    const minutes = Math.ceil(delayMs / 60_000)
-    const until = new Intl.DateTimeFormat('fr-BE', {
-      timeZone: 'Europe/Brussels',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(Date.now() + delayMs))
-    const subject = /image|icon/.test(name)
-      ? 'Le serveur du média'
-      : 'Le service distant'
-
-    const text = `⏳ ${subject} demande de patienter avant une nouvelle tentative.\nReprise dans environ ${minutes} minute(s), vers ${until} (heure belge).`
-    const kb = !publicationStarted(item.state)
-      ? new InlineKeyboard().text('🗑 Annuler', button(item, 'cancel'))
-      : undefined
-
-    await ensureReceipt(store, key, item.id, () =>
-      api.sendMessage(item.chat_id, text, kb ? { reply_markup: kb } : {})
+  if (delayMs === undefined) {
+    await updateFollowup(
+      env,
+      item,
+      previous?.resumeText ??
+        previous?.text ??
+        `${linkHeading(item)}\n🔄 Traitement repris.`
     )
-    const receipt = await readReceiptKey(store, key)
 
-    if (receipt) {
-      await remember(store, item, receipt.messageId)
-    }
-  } else {
-    const receipt = await readReceiptKey(store, key)
-
-    if (!receipt) {
-      return
+    if (previous) {
+      await repo.progress(item.id, {
+        phase: previous.phase,
+        stage: previous.stage,
+        text: previous.resumeText ?? previous.text,
+      })
     }
 
-    try {
-      await api.editMessageText(
-        item.chat_id,
-        receipt.messageId,
-        '🔄 L’attente est terminée, je reprends le traitement.',
-        { reply_markup: { inline_keyboard: [] } }
-      )
-    } catch (error) {
-      if (!isNotModified(error) && !isMissingMessage(error)) {
-        throw error
-      }
-    }
+    return
   }
+
+  const until = new Intl.DateTimeFormat('fr-BE', {
+    timeZone: 'Europe/Brussels',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date(Date.now() + delayMs))
+  const attempt = Number(/-backoff-(\d+)$/.exec(name)?.[1] ?? 0) + 1
+  const text = `${linkHeading(item)}\n⏳ ${diagnostic?.provider ?? operationProvider(name)} — nouvelle tentative prévue\n${diagnostic?.httpStatus ? `HTTP ${diagnostic.httpStatus} · ` : ''}${diagnostic?.errorType ?? ''}\nÉtape : ${name.replace(/-backoff-\d+$/, '')}\nTentative ${attempt}/3 échouée. Reprise à ${until} (Europe/Brussels).\nAucune action nécessaire.`
+  const kb = new InlineKeyboard([])
+
+  if (!publicationStarted(item.state)) {
+    kb.text('🗑 Annuler', button(item, 'cancel'))
+  }
+
+  await updateFollowup(env, item, text, kb)
+  await repo.progress(item.id, {
+    phase: previous?.phase ?? 'preparation',
+    stage: previous?.stage ?? name,
+    text,
+    resumeText: previous?.resumeText ?? previous?.text,
+    retry: diagnostic
+      ? { ...diagnostic, retryAt: new Date(Date.now() + delayMs).toISOString() }
+      : undefined,
+  })
 }
 
-/** Met à jour le message de progression de publication, séparément de la confirmation du site déployé. */
+/** Actualise le suivi et notifie une seule fois la confirmation Prismic. */
 export async function publicationNotice(
   env: Env,
   item: Item,
   stage: boolean | PublicationStage = false,
   detail?: string
 ) {
-  const complete = stage === true
+  const store = new Store(env.DB)
+  const api = telegramApi(env.TELEGRAM_BOT_TOKEN, 'durable')
+  const existing = await readReceiptKey(store, `telegram:followup:${item.id}`)
+  const legacy = await readReceiptKey(store, `telegram:publication:${item.id}`)
+
+  if (existing?.complete || legacy?.complete) {
+    return
+  }
+
+  const text = publicationText(item, stage, detail)
 
   try {
-    const store = new Store(env.DB)
-    const api = telegramApi(env.TELEGRAM_BOT_TOKEN, 'durable')
-    const key = `telegram:publication:${item.id}`
-    let receipt = await readReceiptKey(store, key)
+    await updateFollowup(env, item, text)
+    await recordProgress(env, item, 'publication', String(stage), text)
 
-    if (receipt?.complete) {
-      return
-    }
+    if (stage === true) {
+      const reply = await conversationReply(store, item)
+      await ensureReceipt(
+        store,
+        `telegram:publication-result:${item.id}`,
+        item.id,
+        () =>
+          api.sendMessage(item.chat_id, text, {
+            ...reply,
+            link_preview_options: { is_disabled: true },
+          })
+      )
+      const receipt = await readReceiptKey(
+        store,
+        `telegram:followup:${item.id}`
+      )
 
-    const checklist = publicationChecklist(
-      item,
-      stage === true || stage === false ? 'prepare' : stage,
-      receipt?.publicationDone,
-      receipt?.publicationStage,
-      detail
-    )
-    let text
-
-    if (complete) {
-      text =
-        '🚀 C’est publié ! Les versions FR et EN sont prêtes dans Prismic.\nElles apparaîtront sur le site après sa prochaine reconstruction.'
-    } else if (stage === 'accepted') {
-      text =
-        '✅ Publication FR/EN acceptée par Prismic !\nLa file continue ; je vérifie la mise en ligne en arrière-plan.'
-    } else if (stage === 'attention') {
-      text = `⚠️ La mise en ligne de ${item.state.draft?.fr.title ?? selectionLabel(item)} reste à confirmer.\n🔗 ${item.state.url}\nUtilise /retry ${selectionLabel(item)} pour vérifier ou choisir comment poursuivre.`
-    } else if (stage === 'unconfirmed') {
-      text = `⚠️ La réponse de publication manque pour ${selectionLabel(item)}. Je vais te proposer les actions de déblocage, sans recréer les documents.`
-    } else {
-      text = checklist.text
-    }
-
-    const metadata = {
-      text,
-      complete,
-      publicationDone: checklist.done,
-      publicationStage: checklist.stage,
-    }
-
-    if (receipt?.text === text) {
-      await store.completed(key, { ...receipt, ...metadata })
-      return
-    }
-
-    if (receipt) {
-      try {
-        await api.editMessageText(item.chat_id, receipt.messageId, text)
-        await store.completed(key, { ...receipt, ...metadata })
-        return
-      } catch (error) {
-        if (isNotModified(error)) {
-          await store.completed(key, { ...receipt, ...metadata })
-          return
-        }
-
-        if (!isMissingMessage(error)) {
-          throw error
-        }
+      if (receipt) {
+        await store.completed(`telegram:followup:${item.id}`, {
+          ...receipt,
+          complete: true,
+        })
       }
     }
-
-    // Recreate a deleted progress message once, then keep editing its replacement.
-    const sendKey = receipt ? `${key}:replacement:${receipt.messageId}` : key
-    await ensureReceipt(
-      store,
-      sendKey,
-      item.id,
-      () => api.sendMessage(item.chat_id, text),
-      metadata
-    )
-    receipt = await readReceiptKey(store, sendKey)
-
-    if (receipt && sendKey !== key) {
-      await store.completed(key, { ...receipt, ...metadata })
-    }
   } catch (error) {
-    // UI updates must never cause a Prismic operation to fail or be retried.
-    if (complete) {
+    if (stage === true) {
       throw error
     }
 
@@ -174,7 +137,34 @@ export async function publicationNotice(
   }
 }
 
-/** Met à jour la progression de préparation sans transformer une erreur Telegram en échec éditorial. */
+/** Distingue acceptation, confirmation et déploiement non vérifié. */
+function publicationText(
+  item: Item,
+  stage: boolean | PublicationStage,
+  detail?: string
+) {
+  const header = linkHeading(item)
+
+  if (stage === true) {
+    return `${header}\n✅ Publication FR/EN confirmée dans Prismic.\nDéploiement du site non vérifié.`
+  }
+
+  if (stage === 'accepted') {
+    return `${header}\n⏳ Demande acceptée par Prismic.\nLa file continue ; confirmation FR/EN en arrière-plan.`
+  }
+
+  if (stage === 'attention' || stage === 'unconfirmed') {
+    return `${header}\n⚠️ Publication à examiner.\nLa confirmation Prismic manque. Utilise /retry ${selectionLabel(item)}.`
+  }
+
+  if (stage === 'paused') {
+    return `${header}\n⏸ Publication interrompue.\nLe diagnostic et les actions sont disponibles dans le message d’erreur.`
+  }
+
+  return `${header}\n${publicationChecklist(item, stage === false ? 'prepare' : stage, [], undefined, detail).text}`
+}
+
+/** Affiche l’étape réellement en cours, sans déduire la réussite des étapes précédentes. */
 export async function analysisNotice(
   env: Env,
   item: Item,
@@ -188,51 +178,21 @@ export async function analysisNotice(
   }
 
   try {
-    const store = new Store(env.DB)
-    const key = `telegram:analysis:${item.id}`
-    const old = await store.operation(key)
-    const previous = old?.response
-      ? (JSON.parse(old.response) as {
-          text: string
-          stage: AnalysisStage
-        })
-      : undefined
-
+    const repo = new TelegramLinksRepository(env.DB)
+    const previous = (await repo.get(item.id)).progress
     const active =
       stage === 'paused' || stage === 'cancelled'
         ? (previous?.stage ?? 'catalog')
         : stage
+    const text = `${linkHeading(item)}\n${analysisText(item, active as AnalysisStage, stage === 'paused', stage === 'cancelled')}`
+    const kb = new InlineKeyboard([])
 
-    const text = analysisText(
-      item,
-      active,
-      stage === 'paused',
-      stage === 'cancelled'
-    )
-
-    if (previous?.text === text) {
-      return
+    if (stage !== 'paused' && stage !== 'cancelled') {
+      kb.text('🗑 Annuler', button(item, 'cancel'))
     }
 
-    const analysisKeyboard =
-      stage === 'paused' || stage === 'cancelled'
-        ? new InlineKeyboard([])
-        : new InlineKeyboard().text('🗑 Annuler', button(item, 'cancel'))
-
-    await sendProposal(
-      item,
-      { topics: [], sources: [] },
-      telegramApi(env.TELEGRAM_BOT_TOKEN, 'durable'),
-      store,
-      text,
-      analysisKeyboard
-    )
-    await store.messages.recordAnalysis(
-      key,
-      item.id,
-      JSON.stringify({ text, stage: active }),
-      new Date().toISOString()
-    )
+    await updateFollowup(env, item, text, kb)
+    await recordProgress(env, item, 'preparation', active, text)
   } catch (error) {
     log(
       'telegram.analysis_progress.failed',

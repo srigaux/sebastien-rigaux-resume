@@ -12,10 +12,16 @@ import { isNotModified } from '@/telegram/client/errors'
 import { ensureReceipt } from '@/telegram/client/receipts'
 import { queueView } from '@/telegram/handlers/queue'
 
+import { inspectionCallback } from './inspection'
+
 /** Construit le Composer des boutons : valide leur payload et leur révision avant d’enregistrer une action ou d’ouvrir une récupération. */
 export function callbacks(env: Env) {
   const composer = new Composer()
   composer.on('callback_query:data', async (ctx) => {
+    if (await inspectionCallback(env, ctx)) {
+      return
+    }
+
     const recoveryId = /^recover-open:(u\d+)$/.exec(ctx.callbackQuery.data)?.[1]
 
     if (recoveryId) {

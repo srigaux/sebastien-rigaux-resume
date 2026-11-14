@@ -280,7 +280,7 @@ export function assertDraft(draft: Draft, catalog: Catalog): Draft {
     )
   ) {
     throw new BotError(
-      'Le modèle a proposé un sujet inconnu ou répété. Utilisez /retry pour réessayer.'
+      'Le modèle a proposé un sujet inconnu ou répété. Utilise /retry pour réessayer.'
     )
   }
 

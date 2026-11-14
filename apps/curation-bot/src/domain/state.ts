@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+import { diagnosticSchema } from './diagnostic'
 import { draftSchema, formats } from './editorial'
 import { publicationSnapshotSchema } from './publication'
 import { tagConceptSchema } from './tag-concepts'
@@ -41,6 +42,8 @@ const draft = draftSchema.extend({
 })
 /** Only new executions are restored. Completed legacy records use HistoryRepository. */
 export const stateSchema = z.object({
+  /** Dernier diagnostic, compatible avec les anciens états sans ce champ. */
+  diagnostic: diagnosticSchema.optional(),
   /** Marque une libération explicite de la file tout en conservant la fiche incertaine pour traitement ultérieur. */
   recoverySkipped: z.boolean().optional(),
   /** Adresse HTTP(S) de la ressource concernée. */

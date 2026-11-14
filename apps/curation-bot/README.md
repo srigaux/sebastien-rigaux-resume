@@ -281,7 +281,7 @@ Après configuration et réservation de la migration :
 
 La suite automatisée simule les fournisseurs. Une recette réelle, une livraison webhook ou un déploiement ne sont pas considérés vérifiés sur la seule base de ces tests.
 
-Les reprises qui imposent au moins 30 secondes d’attente affichent leur délai estimé et l’heure de reprise en Europe/Brussels. Avant publication, ce message propose « 🗑 Annuler ». À la reprise, il est remplacé par une indication de reprise et son bouton est retiré. `/cancel` et `/reset` peuvent interrompre un workflow en attente de réessai : l’instance est arrêtée, puis une nouvelle génération traite l’annulation avant toute extraction. Le checkpoint de publication est relu après l’arrêt ; une migration commencée reste protégée et reprend via le journal existant. L’indisponibilité d’une notification d’attente est journalisée sans interrompre le traitement.
+Les reprises qui imposent au moins 30 secondes d’attente affichent l’étape, la tentative et l’heure de reprise en Europe/Brussels. Avant publication, ce message propose « 🗑 Annuler ». À la reprise, il est remplacé par une indication de reprise et son bouton est retiré. `/cancel` et `/reset` peuvent interrompre un workflow en attente de réessai : l’instance est arrêtée, puis une nouvelle génération traite l’annulation avant toute extraction. Le checkpoint de publication est relu après l’arrêt ; une migration commencée reste protégée et reprend via le journal existant. L’indisponibilité d’une notification d’attente est journalisée sans interrompre le traitement.
 
 ## Comparer les lectures de confirmation
 
@@ -397,7 +397,7 @@ La référence Prismic est enregistrée durablement dans `publication_checks.web
 avant la réponse HTTP. Une livraison répétée avec la même référence ne réveille
 pas une deuxième lecture. Si l’événement arrive pendant que le workflow termine,
 le signal reste enregistré ; le prochain passage du cron le traitera dès que la
-fiche est inactive. La notification réutilise le message de progression existant
+fiche est inactive. La confirmation actualise le suivi et envoie une notification finale distincte
 et son reçu de confirmation. Un échec Telegram est retenté séparément, sans
 refaire la publication ni conserver le verrou.
 
@@ -440,3 +440,13 @@ WHERE i.chat_id = 'CHAT_ID' AND n.number = 7;
 ```
 
 Appliquer `pnpm --filter curation-bot db:remote` avant de déployer cette évolution. Les anciennes fiches non terminées reçoivent un numéro à leur prochaine lecture ; les anciennes fiches terminées conservent leur identifiant technique.
+
+## Conversation et diagnostic
+
+- Un suivi par lien, relié à ton message initial, est édité pendant le traitement et les attentes automatiques.
+- Chaque version prête à relire arrive séparément. « ✍️ Corriger » ouvre une réponse guidée ; tu peux aussi répondre directement à la proposition.
+- `/status 7` affiche le lien courant portant ce numéro ; `/queue` propose des boutons de détail utilisant les identifiants stables.
+- Les erreurs présentent l’étape, le fournisseur, le statut HTTP et la tentative disponibles. « Détails techniques » développe les références de corrélation et la pile dans le même message.
+- La confirmation finale signifie **publié dans Prismic**, pas **site déployé**. Les attentes automatiques restent silencieuses.
+
+Les conventions et la migration additive `0005_telegram_ux.sql` sont décrites dans [l’architecture](docs/architecture.md#conversation-telegram) et [les opérations](docs/operations.md#livraison-de-lux-telegram).

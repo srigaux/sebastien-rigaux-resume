@@ -239,7 +239,11 @@ describe('Workers observability', () => {
         attempt: 2,
         delayMs: 20_000,
       })
-      expect(sleep).toHaveBeenCalledWith('extract-backoff-0', 20_000)
+      expect(sleep).toHaveBeenCalledWith(
+        'extract-backoff-0',
+        20_000,
+        expect.objectContaining({ httpStatus: 429, attempt: 1 })
+      )
       expect(JSON.stringify(warning.mock.calls)).not.toContain(
         'private-provider-body'
       )

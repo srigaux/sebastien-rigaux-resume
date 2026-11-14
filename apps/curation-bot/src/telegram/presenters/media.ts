@@ -51,7 +51,7 @@ export async function replaceReceiptWithPreview(env: Env, item: Item) {
   const object = await env.BUCKET.get(media.key)
 
   if (!object) {
-    throw new BotError('Fichier aperçu manquant. Utilisez /retry.')
+    throw new BotError('Fichier aperçu manquant. Utilise /retry.')
   }
 
   const bytes = new Uint8Array(await object.arrayBuffer())
