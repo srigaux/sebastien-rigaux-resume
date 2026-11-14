@@ -90,11 +90,28 @@ it('rejects malformed events and terminal transitions', () => {
   ).toBe(false)
   expect(() => moveCuration(item, 'PREPARED')).toThrow()
 })
+it.each(['done', 'cancelled'] as const)(
+  'ne rouvre pas une fiche %s sur un échec tardif',
+  (status) => {
+    const item = fixture()
+    item.status = status
+    const before = structuredClone(item)
+    const restored = curationMachine.resolveState({
+      value: status,
+      context: { item },
+    })
+    expect(restored.can({ type: 'FAILED' })).toBe(false)
+    expect(restored.can({ type: 'CANCELLED' })).toBe(false)
+    expect(() => moveCuration(item, 'FAILED')).toThrow()
+    expect(item).toStrictEqual(before)
+  }
+)
 it('never turns an uncertain publication into a new write without RETRY', () => {
   let snapshot = nextPublication(initialPublication(), { type: 'WAIT' })
   snapshot = nextPublication(snapshot, { type: 'START' })
   snapshot = nextPublication(snapshot, { type: 'UNKNOWN' })
   snapshot = JSON.parse(JSON.stringify(snapshot))
+  expect(nextPublication(snapshot, { type: 'UNKNOWN' })).toStrictEqual(snapshot)
   expect(() => nextPublication(snapshot, { type: 'START' })).toThrow()
   expect(decidePublication(snapshot, { type: 'START' })).toStrictEqual({
     accepted: false,

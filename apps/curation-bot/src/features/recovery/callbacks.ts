@@ -1,4 +1,3 @@
-import { setPublication } from '@/features/publication/machine'
 import { beginRecovery } from '@/features/recovery/inspect'
 import { resolve } from '@/features/recovery/resolve'
 import {
@@ -20,7 +19,6 @@ export async function recoveryCallback(
   data: string,
   messageId: number
 ): Promise<boolean> {
-  const env = services.scope
   const match = /^recover:([a-f0-9]{8}):(\w+)$/.exec(data)
 
   if (!match) {
@@ -62,25 +60,39 @@ export async function recoveryCallback(
     }
 
     try {
-      if (await services.verifyPublication(item)) {
-        setPublication(item.state, 'CONFIRM')
-        await store.finish(item, 'done', env.PRISMIC_REPOSITORY)
-        await services.confirmCheck(item.id)
+      let available: boolean
+
+      try {
+        available = await services.verifyPublication(item)
+      } catch {
+        await services.send(
+          '⚠️ La lecture Prismic a échoué. Cela ne prouve pas que les documents sont absents ; les boutons restent disponibles.'
+        )
+        return true
+      }
+
+      if (available) {
+        if (!(await services.confirmPublication(item))) {
+          await services.send(
+            '⌛ La situation a changé. Utilise /retry pour la vérifier.'
+          )
+          return true
+        }
+
         setRecovery(s, { type: 'VERIFIED' })
         await prompt(
           services,
           s,
           '🚀 Les versions FR et EN sont publiées ! La file peut continuer.'
         )
+        // La notification est acquise seulement après son envoi. Une panne ici
+        // laisse le suivi confirmé au cron, sans nouvelle écriture Prismic.
+        await services.completeNotification(item.id)
       } else {
         await services.send(
           '🔎 Les deux versions ne sont pas encore disponibles. Les boutons de déblocage restent utilisables.'
         )
       }
-    } catch {
-      await services.send(
-        '⚠️ La lecture Prismic a échoué. Cela ne prouve pas que les documents sont absents ; les boutons restent disponibles.'
-      )
     } finally {
       if (check) {
         await services.releaseCheck(item.id)

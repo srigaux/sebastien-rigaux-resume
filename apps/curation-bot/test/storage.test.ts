@@ -10,6 +10,116 @@ import { Store } from '@/infrastructure/persistence/store'
 import { journaledFetch } from '@/infrastructure/prismic/transport'
 
 describe('inbox, file et verrous D1', () => {
+  it('n’applique qu’une correction concurrente à la même révision', async () => {
+    const store = new Store(env.DB)
+    const item = fixture()
+    await store.enqueue(item.id, 100, '1', item.state, item.created_at)
+    await store.claim('1')
+    await store.save(item, 'review')
+    await store.addAction(101, item, {
+      kind: 'revise',
+      text: 'Premier',
+      revision: 1,
+    })
+    const firstAction = (await store.nextAction(item.id))!
+    await store.addAction(102, item, {
+      kind: 'revise',
+      text: 'Second',
+      revision: 1,
+    })
+    const secondAction = await env.DB.prepare(
+      'SELECT id FROM actions WHERE update_id=102'
+    ).first<{ id: number }>()
+    const contenders = ['Premier titre corrigé', 'Second titre corrigé'].map(
+      (title) => {
+        const next = structuredClone(item)
+        next.state.revision = 2
+        next.state.draft!.fr.title = title
+        return next
+      }
+    )
+    const committed = await Promise.all([
+      store.selections.commitAction(contenders[0], firstAction.id, 1),
+      new Store(env.DB).selections.commitAction(
+        contenders[1],
+        secondAction!.id,
+        1
+      ),
+    ])
+    expect(committed.filter(Boolean)).toHaveLength(1)
+    expect((await store.get(item.id)).state).toStrictEqual(
+      contenders[committed.indexOf(true)].state
+    )
+    expect(
+      await env.DB.prepare(
+        'SELECT COUNT(*) AS count FROM actions WHERE consumed=1'
+      ).first()
+    ).toStrictEqual({ count: 1 })
+  })
+  it('consomme une action une seule fois avec sa projection, même après reconstruction du repository', async () => {
+    const store = new Store(env.DB)
+    const item = fixture()
+    await store.enqueue(item.id, 100, '1', item.state, item.created_at)
+    await store.claim('1')
+    await store.save(item, 'review')
+    await store.addAction(101, item, {
+      kind: 'revise',
+      text: 'Préciser',
+      revision: 1,
+    })
+    const action = (await store.nextAction(item.id))!
+    item.state.revision = 2
+    item.status = 'queued'
+    expect(await store.selections.commitAction(item, action.id, 1)).toBe(true)
+    expect(await store.get(item.id)).toMatchObject({
+      status: 'queued',
+      state: { revision: 2 },
+    })
+    expect(await store.nextAction(item.id)).toBeUndefined()
+    item.state.revision = 3
+    item.status = 'error'
+    expect(
+      await new Store(env.DB).selections.commitAction(item, action.id, 2)
+    ).toBe(false)
+    expect(await store.get(item.id)).toMatchObject({
+      status: 'queued',
+      state: { revision: 2 },
+    })
+  })
+  it.each(['generation', 'revision', 'inactive', 'other-item'] as const)(
+    'ne consomme ni ne sauvegarde une action qui a perdu sa garde : %s',
+    async (changed) => {
+      const store = new Store(env.DB)
+      const item = fixture()
+      await store.enqueue(item.id, 100, '1', item.state, item.created_at)
+      await store.claim('1')
+      await store.save(item, 'review')
+      const other = fixture('other')
+      await store.enqueue(other.id, 102, '1', other.state, other.created_at)
+      await store.addAction(101, item, { kind: 'approve', revision: 1 })
+      const action = (await store.nextAction(item.id))!
+      const sql = {
+        generation: 'UPDATE items SET generation=generation+1 WHERE id=?',
+        revision:
+          "UPDATE items SET state=json_set(state,'$.revision',2) WHERE id=?",
+        inactive: 'UPDATE items SET active=0 WHERE id=?',
+        'other-item': "UPDATE actions SET item_id='other' WHERE item_id=?",
+      }[changed]
+      await env.DB.prepare(sql).bind(item.id).run()
+      const current = await store.get(item.id)
+      item.state.revision = 3
+      item.status = 'queued'
+      expect(await store.selections.commitAction(item, action.id, 1)).toBe(
+        false
+      )
+      expect(await store.get(item.id)).toStrictEqual(current)
+      expect(
+        await env.DB.prepare('SELECT consumed FROM actions WHERE id=?')
+          .bind(action.id)
+          .first()
+      ).toStrictEqual({ consumed: 0 })
+    }
+  )
   it('lit un historique antérieur aux machines sans restaurer un ancien parcours', async () => {
     const store = new Store(env.DB)
     const item = fixture('u-history')

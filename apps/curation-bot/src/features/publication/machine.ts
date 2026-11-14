@@ -53,6 +53,7 @@ export const publicationMachine = setup({
     },
     unknown: {
       on: {
+        UNKNOWN: { target: 'unknown', actions: 'unknown' },
         CONFIRM: { target: 'confirmed', actions: 'accepted' },
         ATTENTION: 'attention',
         RETRY: { target: 'writing', actions: 'reset' },

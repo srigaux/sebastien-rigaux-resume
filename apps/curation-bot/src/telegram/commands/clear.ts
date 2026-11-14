@@ -6,15 +6,22 @@ import { Store } from '@/infrastructure/persistence/store'
 
 /** Traite clear et reset en protégeant les publications commencées et les liens reçus après la commande. */
 export async function clearCommand(env: Env, ctx: Context) {
+  const text = ctx.message?.text ?? ctx.message?.caption ?? ''
+  const input = /^\/(clear|reset)(?:@\w+)?\s*$/i.exec(text)
+
+  if (!input) {
+    await ctx.reply('Usage : /clear ou /reset, sans argument.')
+    return
+  }
+
   const store = new Store(env.DB)
   const item = await store.active(env.TELEGRAM_CHAT_ID)
-  const text = ctx.message?.text ?? ctx.message?.caption ?? ''
 
   const count = await store.clearQueue(
     env.TELEGRAM_CHAT_ID,
     ctx.update.update_id
   )
-  const reset = /^\/reset(?:@\w+)?(?:\s|$)/i.test(text)
+  const reset = input[1].toLowerCase() === 'reset'
   let note = 'La fiche active est conservée.'
 
   if (reset && item && item.update_id <= ctx.update.update_id) {

@@ -7,6 +7,7 @@ const commands = JSON.parse(
   readFileSync(new URL('../src/commands.json', import.meta.url), 'utf8')
 )
 
+/** Exécute l’action administrative Telegram demandée : identité, webhook ou menu partagé. La consultation d’identité conserve les updates en attente. */
 export async function main(
   action = 'register',
   env = process.env,

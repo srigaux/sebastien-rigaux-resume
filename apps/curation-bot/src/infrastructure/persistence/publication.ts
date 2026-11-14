@@ -22,9 +22,15 @@ export class PublicationRepository {
       : nextPublication(item.state.publication, { type })
     return this.db
       .prepare(
-        "UPDATE items SET state=json_set(state,'$.publication',json(?)),status=CASE WHEN ?='CONFIRM' THEN 'done' ELSE status END WHERE id=? AND active=0 AND generation=?"
+        "UPDATE items SET state=json_set(state,'$.publication',json(?)),status=CASE WHEN ?='CONFIRM' THEN 'done' ELSE status END WHERE id=? AND active=0 AND generation=? AND json_extract(state,'$.publication.value')=?"
       )
-      .bind(JSON.stringify(next), type, item.id, item.generation)
+      .bind(
+        JSON.stringify(next),
+        type,
+        item.id,
+        item.generation,
+        item.state.publication.value
+      )
   }
 
   /** Crée ou avance un suivi sans écraser une confirmation, une attention ni une acceptation déjà acquise. */
@@ -181,20 +187,52 @@ export class PublicationRepository {
     ])
   }
 
-  /** Confirme le suivi et la fiche puis libère le verrou dans une transaction. Renvoie faux si la génération observée n’est plus éligible. */
+  /** Confirme fiche, suivi et preuve du journal puis libère le verrou atomiquement. Une réponse HTTP perdue reste distinguée d’une publication vérifiée par lecture. */
   async confirmPublication(item: Item, repository: string) {
+    if (item.state.publication.value === 'confirmed') {
+      return false
+    }
+
+    const eligible = `${stoppedGeneration} AND EXISTS(SELECT 1 FROM items WHERE id=? AND json_extract(state,'$.publication.value')=?)`
+    const args = [
+      item.id,
+      item.generation,
+      item.id,
+      item.state.publication.value,
+    ] as const
+    const now = Date.now()
     const [result] = await this.db.batch([
       this.db
         .prepare(
-          `UPDATE publication_checks SET status='confirmed',attempts=attempts+1,last_error=NULL WHERE item_id=? AND ${stoppedGeneration}`
+          `INSERT INTO publication_checks(item_id,status,created_at,next_check_at,attempts,notified)
+           SELECT ?,'confirmed',?,?,1,0 WHERE ${eligible}
+           ON CONFLICT(item_id) DO UPDATE SET status='confirmed',attempts=publication_checks.attempts+1,last_error=NULL,notified=0`
         )
-        .bind(item.id, item.id, item.generation),
-      this.publicationUpdate(item, 'CONFIRM'),
+        .bind(item.id, now, now, ...args),
+      // La lecture établit le résultat métier, pas la réponse HTTP d’origine.
+      // Conserver cette preuve séparément évite d’inventer une réponse à rejouer.
       this.db
         .prepare(
-          `DELETE FROM publication_lock WHERE repository=? AND item_id=? AND ${stoppedGeneration}`
+          `UPDATE operations SET status='verified',response=?,updated_at=?
+        WHERE item_id=? AND status='pending' AND target='POST https://migration.prismic.io/migration-release/publish' AND ${eligible}`
         )
-        .bind(repository, item.id, item.id, item.generation),
+        .bind(
+          JSON.stringify({
+            evidence: 'content_api',
+            documentIds: item.state.publishedIds,
+          }),
+          new Date(now).toISOString(),
+          item.id,
+          ...args
+        ),
+      this.db
+        .prepare(
+          `DELETE FROM publication_lock WHERE repository=? AND item_id=? AND ${eligible}`
+        )
+        .bind(repository, item.id, ...args),
+      // Modifier la valeur d’état en dernier pour que toutes les gardes du batch
+      // portent encore sur le même instantané de publication.
+      this.publicationUpdate(item, 'CONFIRM'),
     ])
     return result.meta.changes > 0
   }
@@ -270,16 +308,6 @@ export class PublicationRepository {
         'UPDATE publication_checks SET lease_until=? WHERE item_id=? AND lease_until<=?'
       )
       .bind(leaseUntil, itemId, now)
-      .run()
-  }
-
-  /** Enregistre la confirmation et sa notification après vérification réussie dans le dialogue. */
-  async confirmRecoveryCheck(itemId: string) {
-    return this.db
-      .prepare(
-        "UPDATE publication_checks SET status='confirmed',notified=1,lease_until=0 WHERE item_id=?"
-      )
-      .bind(itemId)
       .run()
   }
 

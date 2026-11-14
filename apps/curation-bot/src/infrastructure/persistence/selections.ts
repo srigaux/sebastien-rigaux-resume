@@ -1,4 +1,6 @@
+import type { Item } from '@/domain/model'
 import type { QueueRow } from '@/domain/projections'
+import { stateSchema } from '@/domain/state'
 
 /** Projections de file, réservations éditoriales et consommation atomique des actions. */
 export class SelectionsRepository {
@@ -8,21 +10,24 @@ export class SelectionsRepository {
     private readonly db: D1Database
   ) {}
 
-  /** Sauvegarde le nouvel état et son statut dans la même transaction que la consommation de l’action. */
-  async commitAction(
-    state: string,
-    status: string,
-    itemId: string,
-    actionId: number
-  ) {
-    return this.db.batch([
+  /** Consomme une action encore disponible et sauvegarde son résultat seulement si la génération et la révision observées possèdent toujours la fiche active. */
+  async commitAction(item: Item, actionId: number, expectedRevision: number) {
+    const state = JSON.stringify(stateSchema.parse(item.state))
+    const [result] = await this.db.batch([
       this.db
-        .prepare('UPDATE items SET state=?,status=? WHERE id=?')
-        .bind(state, status, itemId),
+        .prepare(
+          `UPDATE actions SET consumed=1 WHERE id=? AND item_id=? AND consumed=0
+          AND EXISTS(SELECT 1 FROM items WHERE id=? AND active=1 AND generation=? AND json_extract(state,'$.revision')=?)`
+        )
+        .bind(actionId, item.id, item.id, item.generation, expectedRevision),
+      // Dans ce batch séquentiel et transactionnel, changes() porte sur la
+      // consommation précédente. Un rejeu ou une ancienne génération ne peut
+      // donc pas écraser un contexte plus récent, même à révision identique.
       this.db
-        .prepare('UPDATE actions SET consumed=1 WHERE id=?')
-        .bind(actionId),
+        .prepare('UPDATE items SET state=?,status=? WHERE id=? AND changes()=1')
+        .bind(state, item.status, item.id),
     ])
+    return result.meta.changes > 0
   }
 
   /** Lit les tags proposés par d’autres fiches dont la publication est engagée pour prévenir les créations concurrentes. */

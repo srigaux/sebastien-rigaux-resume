@@ -17,6 +17,7 @@ import {
   schedulePublicationCheck,
 } from '@/infrastructure/cloudflare/publications'
 import type { Steps } from '@/infrastructure/cloudflare/retry'
+import { cleanupSurveySql } from '@/infrastructure/persistence/cleanup'
 import { PublicationRepository } from '@/infrastructure/persistence/publication'
 import { Store } from '@/infrastructure/persistence/store'
 import { verifyPublication } from '@/infrastructure/prismic/documents'
@@ -133,6 +134,15 @@ it.each(['accepted', 'unknown'] as const)(
     expect(api.writes()).toBe(0)
     const job = await env.DB.prepare('SELECT * FROM publication_checks').first()
     expect(job).toMatchObject({ status: 'confirmed', notified: 1 })
+    expect(
+      await new PublicationRepository(env.DB).confirmPublication(
+        item,
+        env.PRISMIC_REPOSITORY
+      )
+    ).toBe(false)
+    expect(
+      await env.DB.prepare('SELECT * FROM publication_checks').first()
+    ).toStrictEqual(job)
     await reconcilePublications(env)
     expect(api.searches()).toBe(1)
   }
@@ -183,6 +193,11 @@ it('déduplique deux passages cron concurrents', async () => {
 })
 it('ne confirme pas une ancienne génération et conserve son verrou et son suivi', async () => {
   const { item, store } = await pending('unknown')
+  await store.begin(
+    'old-publish',
+    item.id,
+    'POST https://migration.prismic.io/migration-release/publish'
+  )
   await env.DB.prepare('UPDATE items SET generation=generation+1 WHERE id=?')
     .bind(item.id)
     .run()
@@ -195,6 +210,7 @@ it('ne confirme pas une ancienne génération et conserve son verrou et son suiv
   expect((await store.get(item.id)).status).toBe('publication_pending')
   expect((await store.get(item.id)).state.publication.value).toBe('unknown')
   expect(await store.publicationBlocker('1')).toBeDefined()
+  expect((await store.operation('old-publish'))?.status).toBe('pending')
   expect(
     await env.DB.prepare(
       'SELECT status FROM publication_checks WHERE item_id=?'
@@ -300,6 +316,21 @@ it('une réponse de publication perdue reste inconnue sans renvoi aveugle', asyn
   await reconcilePublications(env)
   expect((await store.get(item.id)).status).toBe('done')
   expect(posts).toBe(1)
+  expect(
+    await env.DB.prepare(
+      "SELECT status,response FROM operations WHERE target='POST https://migration.prismic.io/migration-release/publish'"
+    ).first()
+  ).toStrictEqual({
+    status: 'verified',
+    response: JSON.stringify({
+      evidence: 'content_api',
+      documentIds: ['fr-id', 'en-id'],
+    }),
+  })
+  expect(await env.DB.prepare(cleanupSurveySql).first()).toMatchObject({
+    idle: 1,
+    uncertain_writes: 0,
+  })
 })
 it('valide localement avant toute écriture et attend une release précédente', async () => {
   const output = vi.spyOn(console, 'log').mockImplementation(() => {})

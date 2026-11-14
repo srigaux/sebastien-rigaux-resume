@@ -2,7 +2,7 @@ import { readFile, readdir } from 'node:fs/promises'
 
 import ts from 'typescript'
 
-const root = new URL('../src/', import.meta.url)
+const root = new URL('../', import.meta.url)
 const failures = []
 let count = 0
 
@@ -15,7 +15,7 @@ async function inspectDirectory(directory) {
 
     if (entry.isDirectory()) {
       await inspectDirectory(url)
-    } else if (entry.name.endsWith('.ts')) {
+    } else if (/\.(ts|mjs)$/.test(entry.name)) {
       inspectFile(
         url.pathname.slice(root.pathname.length),
         await readFile(url, 'utf8')
@@ -135,7 +135,8 @@ function inspectFile(file, source) {
   inspectSchemas(ast)
 }
 
-await inspectDirectory(root)
+await inspectDirectory(new URL('src/', root))
+await inspectDirectory(new URL('scripts/', root))
 
 if (failures.length) {
   throw new Error(`Documentation de l’API incomplète :\n${failures.join('\n')}`)

@@ -110,10 +110,15 @@ export const curationMachine = setup({
   context: ({ input }) => ({ item: input }),
   initial: 'queued',
   on: {
-    FAILED: '.error',
+    FAILED: {
+      target: '.error',
+      guard: ({ context }) =>
+        !['done', 'cancelled'].includes(context.item.status),
+    },
     CANCELLED: {
       target: '.cancelled',
       guard: ({ context }) =>
+        !['done', 'cancelled'].includes(context.item.status) &&
         ['idle', 'waiting'].includes(context.item.state.publication.value),
     },
   },
@@ -209,6 +214,12 @@ export const curationStages: readonly Stage[] = destinations
 
 /** Project a workflow outcome through the same graph as interactive decisions. */
 export function moveCuration(item: Item, type: LifecycleEvent['type']) {
+  // resolveState restaure une valeur ; les fonctions pures ne bénéficient pas
+  // de l’arrêt automatique d’un acteur. Un résultat terminal reste immuable.
+  if (item.status === 'done' || item.status === 'cancelled') {
+    throw new Error(`Terminal curation state: ${item.status}/${type}`)
+  }
+
   const current = curationMachine.resolveState({
     value: curationValue(item),
     context: { item },

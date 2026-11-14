@@ -59,8 +59,6 @@ export type RecoveryServices = {
     publicationBlocker(chat: string): Promise<Item | undefined>
     /** Acquiert le verrou ou confirme que cette fiche le possède déjà ; renvoie faux si une autre le détient. */
     tryLock(repository: string, id: string): Promise<boolean>
-    /** Termine une fiche après confirmation réelle de sa publication et libère son verrou. */
-    finish(item: Item, status: 'done', repository: string): Promise<void>
     /** Remet en file une fiche arrêtée seulement lorsqu’aucune écriture incertaine ne subsiste. */
     resumeParkedPublication(
       chat: string,
@@ -80,8 +78,10 @@ export type RecoveryServices = {
   publicationCheck(id: string): Promise<boolean>
   /** Réserve la vérification pour éviter une course avec le cron. */
   claimCheck(id: string): Promise<boolean>
-  /** Enregistre une confirmation de publication déjà vérifiée pendant le dialogue. */
-  confirmCheck(id: string): Promise<void>
+  /** Acquitte la notification finale après son envoi et libère la lease de vérification. */
+  completeNotification(id: string): Promise<void>
+  /** Confirme atomiquement fiche, suivi, verrou et preuve du journal ; laisse la notification à reprendre tant qu’elle n’a pas réussi. */
+  confirmPublication(item: Item): Promise<boolean>
   /** Libère la lease de vérification, sans autoriser d’écriture supplémentaire. */
   releaseCheck(id: string): Promise<void>
   /** Applique l’autorisation par comparaison atomique de la session, de la fiche et de l’opération. */

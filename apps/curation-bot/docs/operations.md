@@ -71,6 +71,8 @@ Pour les logs : `pnpm logs` ou `pnpm logs:json`. Corréler `itemId`, `generation
 
 Le dialogue de reprise propose : réutiliser un document existant, constater son absence après inspection des brouillons, retenter une opération identifiée ou libérer la file en conservant les documents. Un ancien bouton, une génération différente, un token remplacé, une opération modifiée ou une vérification concurrente rendent l’autorisation inapplicable. Pour les créations, le bot refuse une nouvelle tentative basée uniquement sur une lecture publique vide ou échouée.
 
+Après confirmation FR/EN, une demande de publication à réponse perdue passe de `pending` à `verified` dans `operations`. Son champ `response` contient la preuve `content_api` et les IDs attendus, pas une réponse HTTP synthétique. Ce statut lève le blocage du cleanup lié à cette incertitude ; un autre `pending` reste à résoudre. Une notification manuelle échouée est reprise par le cron, comme une notification automatique.
+
 Le script existant `pnpm reconcile inspect <itemId>` reste disponible pour une inspection du journal. Ses commandes de correction sont des outils opérateur : elles exigent toujours une vérification réelle dans Prismic. Préférer le dialogue du bot, qui compare aussi la session et la génération. Ne pas réutiliser des instructions d’un ancien incident pour une fiche différente.
 
 ## Validation et évolution
@@ -85,6 +87,6 @@ pnpm docs:check
 
 La commande extrait tous les blocs Mermaid des fichiers Markdown et appelle `mermaid.parse`. JSDOM fournit uniquement le DOM nécessaire à la validation ; ni JSDOM ni Mermaid ne sont importés dans le Worker. Le contrôle syntaxique ne détecte pas les chevauchements graphiques : ouvrir aussi le rendu Markdown/Mermaid et vérifier les huit schémas à taille lisible. Les noms des états doivent correspondre au code.
 
-Elle vérifie ensuite la présence de TSDoc sur les exports, types nommés, champs de contrats et schémas Zod, ainsi que les méthodes des classes exportées. Ce contrôle de couverture ne remplace pas la relecture du contenu : une modification d’invariant ou d’effet de bord doit être accompagnée de la mise à jour de son commentaire.
+Elle vérifie ensuite la présence de TSDoc sur les exports de `src/` et des scripts d’administration, types nommés, champs de contrats et schémas Zod, ainsi que les méthodes des classes exportées. Ce contrôle de couverture ne remplace pas la relecture du contenu : une modification d’invariant ou d’effet de bord doit être accompagnée de la mise à jour de son commentaire.
 
 Une nouvelle intégration doit déclarer si elle peut écrire et comment une réponse perdue sera traitée. Les tests doivent reproduire la panne **après** succès distant et **avant** enregistrement local, en plus du simple HTTP 5xx. Ne jamais additionner un retry implicite de client à un retry durable sans en définir le budget total.

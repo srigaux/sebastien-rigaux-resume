@@ -18,80 +18,132 @@ async function queuedChoice(store: Store, id: string, update: number) {
   return introspectWorkflowInstance(env.CURATION, `${id}-g0`)
 }
 
-it('attend une action persistée dans un véritable Workflow Cloudflare et rejette une ancienne confirmation', async () => {
-  const store = new Store(env.DB)
-  const item = fixture('u900')
-  item.status = 'duplicate'
-  item.state.duplicateMatches = ['Fiche existante']
-  item.state.checked = [item.state.url]
-  await store.enqueue(item.id, 900, '1', item.state, item.created_at)
-  await store.claim('1')
-  await store.save(item, 'duplicate')
-  await store.putCache(`catalog:v2:${env.PRISMIC_REPOSITORY}`, cats, 3600000)
-  let messages = 0
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (_url: unknown, _init?: RequestInit) =>
-      Response.json({
-        ok: true,
-        result: {
-          message_id: ++messages,
-          date: 1,
-          chat: { id: 1, type: 'private' },
-          text: 'test',
-        },
+it.each(['done', 'cancelled'] as const)(
+  'termine une fiche %s déjà persistée sans reprendre la préparation',
+  async (status) => {
+    const store = new Store(env.DB)
+    const item = fixture('u-terminal')
+    await store.enqueue(item.id, 999, '1', item.state, item.created_at)
+    await store.claim('1')
+    await store.save(item, status)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: unknown) => {
+        if (!String(input).includes('api.telegram.org')) {
+          throw new Error('La préparation ne doit pas reprendre')
+        }
+
+        return Response.json({
+          ok: true,
+          result: { message_id: 1, date: 1, chat: { id: 1, type: 'private' } },
+        })
       })
     )
-  )
-  const id = 'workflow-test-wait'
-  const inspector = await introspectWorkflowInstance(env.CURATION, id)
-  const next = await queuedChoice(store, 'u950', 950)
+    const id = `workflow-test-terminal-${status}`
+    const inspector = await introspectWorkflowInstance(env.CURATION, id)
 
-  try {
-    await env.CURATION.create({ id, params: { id: item.id, generation: 0 } })
-    await inspector.waitForStepResult({ name: 'g0-c0-present' })
-    expect((await store.get(item.id)).state.approvedRevision).toBeUndefined()
-    await store.addAction(901, item, { kind: 'approve', revision: 0 })
-    await (await env.CURATION.get(id)).sendEvent({ type: 'input', payload: {} })
-    await inspector.waitForStepResult({ name: 'g0-c0-commit-action' })
-    expect(
-      vi
-        .mocked(fetch)
-        .mock.calls.some(([url]) =>
-          String(url).endsWith('/editMessageReplyMarkup')
-        )
-    ).toBe(false)
-    expect((await store.get(item.id)).state.approvedRevision).toBeUndefined()
-    await inspector.waitForStepResult({ name: 'g0-c1-present' })
-    const resumed = new Store(env.DB)
-    await resumed.addAction(902, item, { kind: 'cancel', revision: 1 })
-    await (await env.CURATION.get(id)).sendEvent({ type: 'input', payload: {} })
-    await inspector.waitForStatus('complete')
-    const finished = await resumed.get(item.id)
-    expect(finished.status).toBe('cancelled')
-    expect(
-      vi
-        .mocked(fetch)
-        .mock.calls.some(([url]) =>
-          String(url).endsWith('/editMessageReplyMarkup')
-        )
-    ).toBe(true)
-    expect(finished.active).toBe(0)
-    await next.waitForStepResult({ name: 'g0-c0-present' })
-    expect((await store.get('u950')).status).toBe('choose')
-    expect((await store.active('1'))?.id).toBe('u950')
-    expect(
-      (
-        await env.DB.prepare(
-          "SELECT * FROM operations WHERE target LIKE '%migration.prismic.io%'"
-        ).all()
-      ).results
-    ).toHaveLength(0)
-  } finally {
-    await inspector.dispose()
-    await next.dispose()
+    try {
+      await env.CURATION.create({ id, params: { id: item.id, generation: 0 } })
+      await inspector.waitForStatus('complete')
+      expect(await store.get(item.id)).toMatchObject({ status, active: 0 })
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.every(([url]) => String(url).includes('api.telegram.org'))
+      ).toBe(true)
+    } finally {
+      await inspector.dispose()
+    }
   }
-})
+)
+
+it.each(['duplicate', 'choose'] as const)(
+  'reste en %s après une ancienne confirmation puis annule et poursuit la file',
+  async (status) => {
+    const store = new Store(env.DB)
+    const item = fixture('u900')
+    item.status = status
+    item.state.duplicateMatches = ['Fiche existante']
+
+    if (status === 'choose') {
+      item.state.choices = ['https://example.com/a', 'https://example.com/b']
+    }
+
+    item.state.checked = [item.state.url]
+    await store.enqueue(item.id, 900, '1', item.state, item.created_at)
+    await store.claim('1')
+    await store.save(item, status)
+    await store.putCache(`catalog:v2:${env.PRISMIC_REPOSITORY}`, cats, 3600000)
+    let messages = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: unknown, _init?: RequestInit) =>
+        Response.json({
+          ok: true,
+          result: {
+            message_id: ++messages,
+            date: 1,
+            chat: { id: 1, type: 'private' },
+            text: 'test',
+          },
+        })
+      )
+    )
+    const id = `workflow-test-wait-${status}`
+    const inspector = await introspectWorkflowInstance(env.CURATION, id)
+    const next = await queuedChoice(store, 'u950', 950)
+
+    try {
+      await env.CURATION.create({ id, params: { id: item.id, generation: 0 } })
+      await inspector.waitForStepResult({ name: 'g0-c0-present' })
+      expect((await store.get(item.id)).state.approvedRevision).toBeUndefined()
+      await store.addAction(901, item, { kind: 'approve', revision: 0 })
+      await (
+        await env.CURATION.get(id)
+      ).sendEvent({ type: 'input', payload: {} })
+      await inspector.waitForStepResult({ name: 'g0-c0-commit-action' })
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(([url]) =>
+            String(url).endsWith('/editMessageReplyMarkup')
+          )
+      ).toBe(false)
+      expect((await store.get(item.id)).state.approvedRevision).toBeUndefined()
+      await inspector.waitForStepResult({ name: 'g0-c1-present' })
+      expect((await store.get(item.id)).status).toBe(status)
+      const resumed = new Store(env.DB)
+      await resumed.addAction(902, item, { kind: 'cancel', revision: 1 })
+      await (
+        await env.CURATION.get(id)
+      ).sendEvent({ type: 'input', payload: {} })
+      await inspector.waitForStatus('complete')
+      const finished = await resumed.get(item.id)
+      expect(finished.status).toBe('cancelled')
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some(([url]) =>
+            String(url).endsWith('/editMessageReplyMarkup')
+          )
+      ).toBe(true)
+      expect(finished.active).toBe(0)
+      await next.waitForStepResult({ name: 'g0-c0-present' })
+      expect((await store.get('u950')).status).toBe('choose')
+      expect((await store.active('1'))?.id).toBe('u950')
+      expect(
+        (
+          await env.DB.prepare(
+            "SELECT * FROM operations WHERE target LIKE '%migration.prismic.io%'"
+          ).all()
+        ).results
+      ).toHaveLength(0)
+    } finally {
+      await inspector.dispose()
+      await next.dispose()
+    }
+  }
+)
 
 it('libère la file dès l’acceptation sans attendre le contrôle cron des deux versions', async () => {
   const { repository } = await import('@test/fixtures')

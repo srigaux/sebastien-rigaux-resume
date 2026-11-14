@@ -109,6 +109,13 @@ export class CurationWorkflow extends WorkflowEntrypoint<
         return
       }
 
+      // Une reprise peut retrouver la transition finale déjà persistée alors
+      // que la notification ou la libération du créneau reste à effectuer.
+      if (['done', 'cancelled'].includes(item.status)) {
+        await this.finish(step, prefix, item, store)
+        return
+      }
+
       // Cancellation has priority over extraction/media backoffs and generation.
       // Publication remains protected by the checkpoint written before any SDK write.
       const cancellation = !publicationStarted(item.state)
@@ -261,6 +268,7 @@ export class CurationWorkflow extends WorkflowEntrypoint<
       }
 
       let accepted = false
+      const expectedRevision = item.state.revision
 
       try {
         log('workflow.action', {
@@ -306,17 +314,23 @@ export class CurationWorkflow extends WorkflowEntrypoint<
         )
       }
 
-      await step.do(`${prefix}-commit-action`, stepConfig, async () => {
-        // Save and consume together: a crash never loses an action nor applies a
-        // correction twice. The worker only appends actions; this is sole writer.
-        await store.selections.commitAction(
-          JSON.stringify(item.state),
-          item.status,
-          item.id,
-          pending.id
-        )
-        return true
-      })
+      const committed = await step.do(
+        `${prefix}-commit-action`,
+        stepConfig,
+        async () => {
+          // La consommation et l’état changent ensemble, uniquement si cette
+          // génération possède encore la révision lue avant l’action.
+          return store.selections.commitAction(
+            item,
+            pending.id,
+            expectedRevision
+          )
+        }
+      )
+
+      if (!committed) {
+        return
+      }
 
       if (accepted) {
         await step.do(

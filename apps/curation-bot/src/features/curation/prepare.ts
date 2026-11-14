@@ -51,6 +51,9 @@ export async function advance(
   const s = item.state
 
   if (
+    item.status === 'done' ||
+    item.status === 'cancelled' ||
+    item.status === 'choose' ||
     item.status === 'error' ||
     item.status === 'duplicate' ||
     item.status === 'publication_pending' ||

@@ -154,11 +154,13 @@ Traits pleins : clés étrangères réellement déclarées. Pointillés : relati
 
 Frontières importantes :
 
-- Une correction sauvegarde la fiche et consomme l’action dans un même `D1.batch`.
+- Une correction sauvegarde la fiche et consomme l’action dans un même `D1.batch`. `SelectionsRepository.commitAction` compare l’identité de l’action, sa disponibilité, l’activité, la génération et la révision observées avant la transition. La sauvegarde dépend du succès de cette consommation ; un rejeu ne peut pas écraser une nouvelle génération.
 - `finish` sauvegarde la fin, consomme les actions restantes et libère le verrou lorsque le résultat l’autorise.
-- La confirmation asynchrone actualise le suivi, la fiche et le verrou dans une transaction.
+- La confirmation, automatique ou manuelle, actualise le suivi, la fiche, le journal et le verrou dans une transaction gardée par la génération et l’état de publication observés. Une demande de publication encore `pending` devient `verified` avec une preuve `content_api` et les IDs relus. Cette preuve n’est pas une réponse HTTP à rejouer ; les autres écritures restent inchangées. La notification est acquittée seulement après son envoi.
 - La récupération compare l’opération, la session, le token courant, la génération, la révision, l’inactivité, le verrou et l’absence de lease concurrente. La modification du journal et la remise en reprise sont groupées ; la décision humaine a son entrée d’audit.
 - Avant toute écriture Prismic, le Workflow persiste le checkpoint `checkpoint-publishing`. Après migration, `checkpoint-ids` précède la demande de publication. Les noms incluent génération, cycle et action pour que les reprises réutilisent les bons résultats.
+
+Les requêtes d’un [`D1.batch`](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch) sont exécutées séquentiellement dans une transaction. `commitAction` utilise [`changes()`](https://sqlite.org/lang_corefunc.html#changes) pour conditionner la seconde requête au nombre d’actions consommées par la première.
 
 ## Ajouter un élément
 

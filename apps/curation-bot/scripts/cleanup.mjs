@@ -8,6 +8,7 @@ import {
   suspendSql,
 } from '../src/infrastructure/persistence/cleanup.ts'
 
+/** Simule le nettoyage par défaut, ou applique l’action opérateur explicite après les gardes D1. Les requêtes sont injectées pour conserver la même politique en local et à distance. */
 export function cleanup(
   { apply = false, suspend = false, resume = false } = {},
   query
@@ -50,6 +51,7 @@ export function cleanup(
   return survey
 }
 
+/** Valide les arguments puis exécute le cleanup via Wrangler. La base distante et les mutations exigent chacune leur option explicite. */
 export function main(args = process.argv.slice(2)) {
   const allowed = new Set([
     '--apply',

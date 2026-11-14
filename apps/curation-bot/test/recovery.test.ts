@@ -3,6 +3,7 @@ import { env } from 'cloudflare:workers'
 import type { Update } from 'grammy/types'
 import { expect, it, vi } from 'vitest'
 
+import { reconcilePublications } from '@/infrastructure/cloudflare/publications'
 import {
   beginRecovery,
   recoveryCallback,
@@ -253,6 +254,87 @@ it('une publication à réponse perdue propose une reprise explicite', async () 
   ).not.toBeNull()
 })
 
+it.each([false, true])(
+  'reprend une notification de vérification manuelle échouée, avec suivi préexistant : %s',
+  async (existingCheck) => {
+    const { store, item } = await setup(
+      'POST https://migration.prismic.io/migration-release/publish'
+    )
+    const latest = await store.get(item.id)
+    latest.state.publishedIds = ['published-fr', 'published-en']
+    await store.save(latest)
+    publishedDocs = [
+      { id: 'published-fr', lang: 'fr-be', data: {} },
+      { id: 'published-en', lang: 'en-us', data: {} },
+    ]
+
+    if (existingCheck) {
+      await env.DB.prepare(
+        "INSERT INTO publication_checks(item_id,status,created_at,next_check_at,attempts) VALUES(?,'attention',0,0,5)"
+      )
+        .bind(item.id)
+        .run()
+    }
+
+    await beginRecovery(env, item.id)
+    const question = await session()
+    const send = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (...args) => {
+      if (
+        String(args[0]).includes('api.telegram.org') &&
+        String(args[1]?.body).includes('Les versions FR et EN sont publiées')
+      ) {
+        return Response.json(
+          { ok: false, error_code: 500, description: 'Telegram unavailable' },
+          { status: 500 }
+        )
+      }
+
+      return send(...args)
+    })
+    await expect(click('verify', question)).rejects.toThrow()
+    expect(await store.get(item.id)).toMatchObject({
+      status: 'done',
+      active: 0,
+      state: { publication: { value: 'confirmed' } },
+    })
+    expect((await store.operation('lost'))!.status).toBe('verified')
+    expect(
+      await env.DB.prepare('SELECT item_id FROM publication_lock').first()
+    ).toBeNull()
+    expect(
+      await env.DB.prepare(
+        'SELECT status,notified,lease_until FROM publication_checks'
+      ).first()
+    ).toStrictEqual({ status: 'confirmed', notified: 0, lease_until: 0 })
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.some(([, init]) =>
+          String(init?.body).includes('La lecture Prismic a échoué')
+        )
+    ).toBe(false)
+    await reconcilePublications(env)
+    expect(
+      await env.DB.prepare(
+        'SELECT status,notified FROM publication_checks'
+      ).first()
+    ).toStrictEqual({ status: 'confirmed', notified: 1 })
+    const confirmed = await store.get(item.id)
+    await click('verify', question)
+    expect(await store.get(item.id)).toStrictEqual(confirmed)
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.some(
+          ([url, init]) =>
+            String(url).includes('prismic.io') &&
+            ['POST', 'PUT'].includes(init?.method ?? 'GET')
+        )
+    ).toBe(false)
+  }
+)
+
 it('ne recrée jamais une traduction quand Prismic confirme qu’elle existe déjà', async () => {
   const { store, item } = await setup()
   await store.completed('lost', {
@@ -459,8 +541,6 @@ it('les anciennes commandes orientent vers l’anglais sans modifier la file', a
 })
 
 it('le cron propose automatiquement le dialogue après épuisement des vérifications', async () => {
-  const { reconcilePublications } =
-    await import('@/infrastructure/cloudflare/publications')
   const { store, item } = await setup(
     'POST https://migration.prismic.io/migration-release/publish'
   )

@@ -45,6 +45,8 @@ stateDiagram-v2
 
 Le diagramme montre les parcours principaux ; `FAILED` est disponible depuis les états non terminaux. La confirmation `publication_pending → done` est effectuée par le suivi de publication, dans une transaction D1, sans réactiver la conversation. `canAction` partage les gardes de la machine avec les boutons d’approbation et d’annulation.
 
+Un ancien bouton laisse `choose` en attente ; il ne relance pas `CHOOSE` depuis cet état. Une reprise sur `done` ou `cancelled` termine les notifications et la libération du créneau sans relancer la préparation. Une erreur tardive ne rouvre jamais une fiche terminale.
+
 ## Publication : `publicationMachine`
 
 ```mermaid
@@ -56,6 +58,7 @@ stateDiagram-v2
   writing --> idle : MEDIA_REJECTED / aucun document ecrit
   writing --> accepted : ACCEPT / demande acceptee
   writing --> unknown : UNKNOWN / reponse perdue
+  unknown --> unknown : UNKNOWN / reprise du checkpoint incertain
   writing --> attention : ATTENTION
   accepted --> confirmed : CONFIRM / FR et EN lisibles
   accepted --> attention : ATTENTION / budget epuise
@@ -186,7 +189,7 @@ sequenceDiagram
   Cron->>D1: Claim du suivi par lease
   Cron->>Prismic: Relire les deux versions publiees
   Prismic-->>Cron: Disponibilite FR et EN
-  Cron->>D1: Transaction confirmed, done, verrou libere
+  Cron->>D1: Transaction confirmed, done, preuve verified si pending, verrou libere
   Cron->>Telegram: Notification idempotente par recu
   alt Erreur Telegram
     Cron->>D1: notified=0, nouvelle echeance
@@ -198,3 +201,5 @@ sequenceDiagram
 ```
 
 Sans webhook, le cron contrôle selon les échéances bornées du suivi (cinq vérifications). Une référence webhook répétée ne réveille pas une seconde fois le même suivi. Les notifications sont récupérables indépendamment des écritures CMS ; leur propre réponse perdue peut toutefois entraîner un doublon visuel avant enregistrement du reçu.
+
+Le bouton de vérification manuelle emploie la même transaction de confirmation. Si l’édition de son message échoue après la lecture FR/EN, le suivi reste `confirmed` et `notified=0` ; le cron envoie la confirmation sans nouvelle écriture Prismic. L’opération `verified` conserve la preuve de disponibilité, sans prétendre connaître la réponse HTTP perdue.

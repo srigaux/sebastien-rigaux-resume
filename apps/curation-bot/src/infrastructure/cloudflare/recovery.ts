@@ -40,9 +40,11 @@ export function recoveryServices(
           Date.now()
         )
       ).meta.changes > 0,
-    confirmCheck: async (id) => {
-      await publications.confirmRecoveryCheck(id)
+    completeNotification: async (id) => {
+      await publications.completeNotification(id)
     },
+    confirmPublication: (item) =>
+      publications.confirmPublication(item, env.PRISMIC_REPOSITORY),
     releaseCheck: async (id) => {
       await publications.releaseCheck(id)
     },

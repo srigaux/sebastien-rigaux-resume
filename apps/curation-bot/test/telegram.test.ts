@@ -741,15 +741,20 @@ it.each([
   '/cancel invalid',
   '/retry u1 unexpected',
   '/cancel@someone_else_bot',
+  '/clear unexpected',
+  '/reset unexpected',
 ])('ignore une commande mal adressée ou mal formée : %s', async (command) => {
   telegramApi()
   const store = new Store(env.DB)
   const item = fixture('u725')
   await store.enqueue(item.id, 725, '1', item.state, item.created_at)
   await store.claim('1')
+  const queued = fixture('u726')
+  await store.enqueue(queued.id, 724, '1', queued.state, queued.created_at)
   await handleUpdate(env, update(726, command))
   expect(await store.nextAction(item.id)).toBeUndefined()
   expect((await store.get(item.id)).active).toBe(1)
+  expect((await store.get(queued.id)).status).toBe('queued')
 })
 
 it('accepte une commande mentionnée et ne synchronise jamais le menu pendant une update', async () => {
