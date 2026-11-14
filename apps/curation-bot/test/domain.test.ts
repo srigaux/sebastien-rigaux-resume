@@ -2,26 +2,34 @@ import { cats, draft, extraction, fixture } from '@test/fixtures'
 import { env } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 
+import { assertDraft, editorialSchema, formats } from '@/domain/editorial'
+import { explicitSource } from '@/domain/sources'
 import {
-  assertDraft,
   canonicalFor,
   dateInBrussels,
-  editorialSchema,
-  formats,
   linksIn,
   normalizeUrl,
   webUrl,
-} from '@/domain'
-import { MAX_MARKDOWN_LENGTH, extractResult } from '@/extract'
-import { advance, applyAction, explicitSource } from '@/flow'
-import { RemoteError, type Steps, retry, retryAfter } from '@/retry'
-import { Store } from '@/store'
+} from '@/domain/urls'
+import { applyAction } from '@/infrastructure/cloudflare/actions'
+import { advance } from '@/infrastructure/cloudflare/curation'
+import {
+  RemoteError,
+  type Steps,
+  retry,
+  retryAfter,
+} from '@/infrastructure/cloudflare/retry'
+import {
+  MAX_MARKDOWN_LENGTH,
+  extractResult,
+} from '@/infrastructure/editorial/extract'
+import { Store } from '@/infrastructure/persistence/store'
 
 it('explique une écriture incertaine et ne reprend qu’après réconciliation', async () => {
   const item = fixture('u-uncertain-resume')
   const store = new Store(env.DB)
   item.status = 'error'
-  item.state.publicationStarted = true
+  item.state.publication = { value: 'writing', request: 'none' }
   item.state.error = 'Réponse perdue'
   await store.enqueue(item.id, 100, '1', item.state, item.created_at)
   await store.begin(
@@ -313,7 +321,7 @@ describe('actions attachées à une proposition', () => {
       value: 'none',
     })
     expect(item.state.sourceUid).toBeNull()
-    item.state.publicationStarted = true
+    item.state.publication = { value: 'writing', request: 'none' }
     expect(
       await applyAction(env, steps(), 'b', item, cats, {
         kind: 'cancel',

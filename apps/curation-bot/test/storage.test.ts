@@ -3,12 +3,42 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { describe, expect, it, vi } from 'vitest'
 
-import { AmbiguousWrite, MediaRejected } from '@/domain'
+import { AmbiguousWrite, MediaRejected } from '@/domain/errors'
 import worker from '@/index'
-import { journaledFetch } from '@/prismic'
-import { Store } from '@/store'
+import { HistoryRepository } from '@/infrastructure/persistence/history'
+import { Store } from '@/infrastructure/persistence/store'
+import { journaledFetch } from '@/infrastructure/prismic/transport'
 
 describe('inbox, file et verrous D1', () => {
+  it('lit un historique antérieur aux machines sans restaurer un ancien parcours', async () => {
+    const store = new Store(env.DB)
+    const item = fixture('u-history')
+    await store.enqueue(item.id, 9990, '1', item.state, item.created_at)
+    const legacy = {
+      url: item.state.url,
+      checked: ['https://example.com/legacy-canonical'],
+      draft: { fr: { title: 'Ancienne sélection' } },
+      publishStarted: true,
+      publicationRequested: true,
+    }
+    await env.DB.prepare("UPDATE items SET status='done',state=? WHERE id=?")
+      .bind(JSON.stringify(legacy), item.id)
+      .run()
+    const history = new HistoryRepository(env.DB)
+    expect(await history.list()).toMatchObject([
+      { id: item.id, title: 'Ancienne sélection' },
+    ])
+    expect(await history.duplicates('new', legacy.checked[0])).toStrictEqual([
+      { title: 'Déjà sélectionné : Ancienne sélection' },
+    ])
+    expect(
+      JSON.parse(
+        (await env.DB.prepare('SELECT state FROM items WHERE id=?')
+          .bind(item.id)
+          .first<{ state: string }>())!.state
+      )
+    ).toStrictEqual(legacy)
+  })
   it('déduplique les envois et ne rend active qu’une fiche malgré des prises concurrentes', async () => {
     const store = new Store(env.DB)
     const a = fixture('u1')
@@ -262,7 +292,7 @@ it('lets preparation continue while approved drafts wait, then claims them fairl
 it('keeps uncertain writes protected while releasing the conversational slot and requires reconciliation before retry', async () => {
   const store = new Store(env.DB)
   const item = fixture('u812')
-  item.state.publicationStarted = true
+  item.state.publication = { value: 'writing', request: 'none' }
   await store.enqueue(item.id, 812, '1', item.state, item.created_at)
   await store.claim('1')
   await store.lock(env.PRISMIC_REPOSITORY, item.id)

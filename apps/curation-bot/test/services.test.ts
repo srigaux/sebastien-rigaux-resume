@@ -2,15 +2,15 @@ import { cats, draft, extraction, fixture, repository } from '@test/fixtures'
 import { env } from 'cloudflare:workers'
 import { expect, it, vi } from 'vitest'
 
-import { generateDraft } from '@/editor'
-import { collectMedia, scrape } from '@/extract'
+import { type Steps } from '@/infrastructure/cloudflare/retry'
+import { collectMedia, scrape } from '@/infrastructure/editorial/extract'
+import { generateDraft } from '@/infrastructure/editorial/generate'
+import { publishedDuplicates } from '@/infrastructure/prismic/catalog'
 import {
   migrate,
   publish,
-  publishedDuplicates,
   verifyPublication,
-} from '@/prismic'
-import { type Steps } from '@/retry'
+} from '@/infrastructure/prismic/documents'
 
 const steps = () =>
   ({
@@ -224,8 +224,8 @@ it('envoie le contexte complet à OpenAI et rejette un crédit sans preuve', asy
   expect(body.store).toBe(false)
 })
 it('resumes tag resolution from saved copy without requesting editorial generation again', async () => {
-  const { advance } = await import('@/flow')
-  const { Store } = await import('@/store')
+  const { advance } = await import('@/infrastructure/cloudflare/curation')
+  const { Store } = await import('@/infrastructure/persistence/store')
   const store = new Store(env.DB)
   const item = fixture()
   item.state.draft = undefined
@@ -419,9 +419,9 @@ it('ne réessaie pas une authentification Context.dev refusée', async () => {
 })
 
 it('affiche la progression avant OpenAI sans envoyer d’image ni créer de cible de validation anticipée', async () => {
-  const { advance } = await import('@/flow')
-  const { present } = await import('@/telegram')
-  const { Store } = await import('@/store')
+  const { advance } = await import('@/infrastructure/cloudflare/curation')
+  const { present } = await import('@/telegram/presenters/delivery')
+  const { Store } = await import('@/infrastructure/persistence/store')
   const item = fixture()
   const store = new Store(env.DB)
   const order: string[] = []

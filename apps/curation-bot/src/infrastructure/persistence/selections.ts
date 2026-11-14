@@ -1,0 +1,95 @@
+import type { QueueRow } from '@/domain/projections'
+
+/** Projections de file, réservations éditoriales et consommation atomique des actions. */
+export class SelectionsRepository {
+  /** Injecte la connexion D1 sans l’exposer aux appelants. */
+  constructor(
+    /** Connexion D1 privée ; les appelants passent par les méthodes du repository. */
+    private readonly db: D1Database
+  ) {}
+
+  /** Sauvegarde le nouvel état et son statut dans la même transaction que la consommation de l’action. */
+  async commitAction(
+    state: string,
+    status: string,
+    itemId: string,
+    actionId: number
+  ) {
+    return this.db.batch([
+      this.db
+        .prepare('UPDATE items SET state=?,status=? WHERE id=?')
+        .bind(state, status, itemId),
+      this.db
+        .prepare('UPDATE actions SET consumed=1 WHERE id=?')
+        .bind(actionId),
+    ])
+  }
+
+  /** Lit les tags proposés par d’autres fiches dont la publication est engagée pour prévenir les créations concurrentes. */
+  async reservedTags(itemId: string) {
+    return this.db
+      .prepare(
+        `SELECT json_extract(state,'$.draft.newTags') AS proposals FROM items
+     WHERE id<>? AND status<>'cancelled'
+     AND json_extract(state,'$.publication.value') NOT IN ('idle','waiting')
+     AND json_array_length(state,'$.draft.newTags')>0`
+      )
+      .bind(itemId)
+      .all<{ proposals: string }>()
+  }
+
+  /** Supprime une clé de cache précise, sans modifier les fiches ni le journal. */
+  async deleteCache(key: string) {
+    return this.db.prepare('DELETE FROM cache WHERE key=?').bind(key).run()
+  }
+
+  /** Compte les sélections approuvées qui attendent le verrou du chat. */
+  async waitingCount(chatId: string) {
+    return this.db
+      .prepare(
+        "SELECT COUNT(*) AS count FROM items WHERE chat_id=? AND status='waiting_publish_slot'"
+      )
+      .bind(chatId)
+      .first<{ count: number }>()
+  }
+
+  /** Compte les publications en attente et distingue celles nécessitant une intervention. */
+  async publicationCount(chatId: string) {
+    return this.db
+      .prepare(
+        "SELECT COUNT(*) AS count,SUM(CASE WHEN p.status='attention' THEN 1 ELSE 0 END) AS attention FROM items i LEFT JOIN publication_checks p ON p.item_id=i.id WHERE i.chat_id=? AND i.status='publication_pending'"
+      )
+      .bind(chatId)
+      .first<{ count: number; attention: number | null }>()
+  }
+
+  /** Trouve une fiche arrêtée ou en attention à proposer à la commande de reprise. */
+  async nextRecoverable(chatId: string) {
+    return this.db
+      .prepare(
+        `SELECT i.id FROM items i LEFT JOIN publication_checks p ON p.item_id=i.id
+          WHERE i.chat_id=? AND i.active=0 AND (i.status='error' OR (i.status='publication_pending' AND p.status IN ('unknown','attention')))
+          ORDER BY i.created_at LIMIT 1`
+      )
+      .bind(chatId)
+      .first<{ id: string }>()
+  }
+
+  /** Lit une page de la file et son compte total sans désérialiser les contextes métier complets. */
+  async queue(chatId: string, pageSize: number, offset: number) {
+    return this.db
+      .prepare(
+        `SELECT i.id,i.status,i.active,json_extract(i.state,'$.draft.fr.title') AS title,
+      json_extract(i.state,'$.url') AS url,p.status AS publication_check_status,
+      COUNT(*) OVER() AS total_count,
+      MAX(CASE WHEN (i.status='error' OR p.status IN ('unknown','attention')) AND EXISTS(SELECT 1 FROM publication_lock l WHERE l.item_id=i.id) THEN 1 ELSE 0 END) OVER() AS blocked
+      FROM items i LEFT JOIN publication_checks p ON p.item_id=i.id
+      WHERE i.chat_id=? AND i.status NOT IN ('done','cancelled')
+      ORDER BY CASE WHEN p.status='attention' OR i.status='error' THEN 0 WHEN i.active=1 THEN 1
+        WHEN i.status='waiting_publish_slot' THEN 2 WHEN i.status='publication_pending' THEN 3 ELSE 4 END,i.created_at,i.id
+      LIMIT ? OFFSET ?`
+      )
+      .bind(chatId, pageSize, offset)
+      .all<QueueRow>()
+  }
+}

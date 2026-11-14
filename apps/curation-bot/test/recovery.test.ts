@@ -3,9 +3,14 @@ import { env } from 'cloudflare:workers'
 import type { Update } from 'grammy/types'
 import { expect, it, vi } from 'vitest'
 
-import { beginRecovery, recoveryCallback, recoveryReply } from '@/recovery'
-import { Store } from '@/store'
-import { handleUpdate } from '@/telegram'
+import {
+  beginRecovery,
+  recoveryCallback,
+  recoveryReply,
+} from '@/infrastructure/cloudflare/recovery'
+import { RecoveryRepository } from '@/infrastructure/persistence/recovery'
+import { Store } from '@/infrastructure/persistence/store'
+import { handleUpdate } from '@/telegram/bot'
 
 let publishedDocs: Array<Record<string, unknown>> = []
 let readFails = false
@@ -62,7 +67,7 @@ async function setup(endpoint = target, documentType = 'curated_link') {
   )
   const store = new Store(env.DB)
   const item = fixture('u950')
-  item.state.publicationStarted = true
+  item.state.publication = { value: 'writing', request: 'none' }
   item.state.approvedRevision = item.state.revision
   await store.enqueue(item.id, 950, '1', item.state, item.created_at)
   await store.claim('1')
@@ -417,6 +422,20 @@ it('continue la file uniquement après confirmation et conserve la fiche à rés
   ).toStrictEqual({ n: 1 })
 })
 
+it('refuse de libérer un verrou si la génération change après lecture de la confirmation', async () => {
+  const { item, store } = await setup()
+  await beginRecovery(env, item.id)
+  await click('skip')
+  const snapshot = await session()
+  await env.DB.prepare('UPDATE items SET generation=generation+1 WHERE id=?')
+    .bind(item.id)
+    .run()
+  expect(await new RecoveryRepository(env.DB).skip(env, snapshot)).toBe(false)
+  expect(await store.publicationBlocker('1')).toBeDefined()
+  expect((await store.get(item.id)).state.recoverySkipped).toBeUndefined()
+  expect(await store.operation(`recovery-skip:${snapshot.token}`)).toBeNull()
+})
+
 it('les anciennes commandes orientent vers l’anglais sans modifier la file', async () => {
   const { store, item } = await setup()
   await handleUpdate(env, {
@@ -440,7 +459,8 @@ it('les anciennes commandes orientent vers l’anglais sans modifier la file', a
 })
 
 it('le cron propose automatiquement le dialogue après épuisement des vérifications', async () => {
-  const { reconcilePublications } = await import('@/publication')
+  const { reconcilePublications } =
+    await import('@/infrastructure/cloudflare/publications')
   const { store, item } = await setup(
     'POST https://migration.prismic.io/migration-release/publish'
   )

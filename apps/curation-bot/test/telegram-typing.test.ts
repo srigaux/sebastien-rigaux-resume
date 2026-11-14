@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers'
 import { expect, it, vi } from 'vitest'
 
-import { withTyping } from '@/telegram-typing'
+import { withTyping } from '@/telegram/client/typing'
 
 it('refreshes typing while generating and stops after the response', async () => {
   vi.useFakeTimers()

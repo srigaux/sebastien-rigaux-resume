@@ -2,6 +2,14 @@
 
 Application autonome TypeScript pour Cloudflare Workers : Telegram → vérification des doublons → Context.dev → rédaction OpenAI → relecture dans Telegram → médias et traductions liées → publication Prismic.
 
+## Documentation technique
+
+- [Architecture, ports, stockage et bibliothèques](docs/architecture.md)
+- [Machines XState et séquences Mermaid](docs/state-machines.md)
+- [Exploitation, validation et bascule sans parcours actifs](docs/operations.md)
+
+La refonte nécessite une file vide et aucune écriture incertaine avant bascule. Le cleanup est une simulation par défaut ; sa procédure de suspension et d’application est décrite dans le guide d’exploitation.
+
 ## Installation locale
 
 Depuis ce dossier, avec Node.js ^26.13.1 et pnpm 12.18.0 :
@@ -15,7 +23,7 @@ pnpm test
 pnpm dev
 ```
 
-Le dépôt parent contient aussi un workspace : `--ignore-workspace` est nécessaire pour installer ce projet indépendamment. Ses dépendances, son lockfile et sa configuration TypeScript lui appartiennent. Les tests tournent dans workerd avec D1, R2 et de vrais Workflows locaux ; les services externes sont simulés. Ils ne lisent pas les clés du site.
+L’application appartient au workspace pnpm du dépôt et utilise son lockfile. Les tests tournent dans workerd avec D1, R2 et de vrais Workflows locaux ; les services externes sont simulés. Ils ne lisent pas les clés du site.
 
 Le serveur de développement est celui de Wrangler. La règle `astro dev --background` du dépôt s’applique lorsqu’on développe le site Astro.
 
@@ -414,5 +422,3 @@ les suivis existants conservent leur échéance et leur budget de vérifications
 - ♻️ `/reset` : vider l’attente et arrêter la préparation active. Ne supprime pas les documents Prismic et ne retire pas une publication déjà envoyée.
 
 Les anciennes commandes françaises indiquent leur équivalent anglais sans exécuter d’action. Les emojis figurent dans les descriptions du menu, pas dans les noms de commande. Mettre à jour l’autocomplétion après déploiement avec `pnpm telegram:webhook commands`.
-
-Pour l’incident `u428355038`, utiliser `/retry u428355038` après déploiement. Le bot proposera la vérification ou un nouvel envoi de la publication avec les deux IDs conservés. Aucune publication de cet incident n’est retentée par le déploiement seul.

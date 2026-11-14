@@ -1,10 +1,10 @@
+import { formats } from '@/domain/editorial'
 import {
   type Catalog,
   type Draft,
   type Extraction,
   type Item,
-  formats,
-} from '@/domain'
+} from '@/domain/model'
 
 export const cats: Catalog = {
   topics: [
@@ -67,6 +67,7 @@ export function fixture(id = 'u100'): Item {
     generation: 0,
     created_at: '2026-10-18T10:00:00Z',
     state: {
+      publication: { value: 'idle', request: 'none' },
       url: extraction.url,
       note: extraction.url,
       selectedOn: '2026-10-18',

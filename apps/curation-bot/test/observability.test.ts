@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { type Steps, retry } from '@/infrastructure/cloudflare/retry'
 import {
   errorFields,
   log,
   observe,
   observedSteps,
   withContext,
-} from '@/observability'
-import { type Steps, retry } from '@/retry'
+} from '@/infrastructure/observability/index'
 
 describe('Workers observability', () => {
   it('retains Telegram error codes without logging the provider description or payload', () => {

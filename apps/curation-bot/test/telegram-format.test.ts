@@ -1,95 +1,21 @@
+import { FormattedString as F } from '@grammyjs/parse-mode'
 import { cats, draft, fixture } from '@test/fixtures'
 import { expect, it } from 'vitest'
 
-import { formats } from '@/domain'
-import { formatKeyboard, keyboard, sourceKeyboard } from '@/telegram'
+import { formats } from '@/domain/editorial'
 import {
-  analysisHtml,
-  duplicateHtml,
-  proposalHtml,
+  analysisText,
+  duplicateMessage,
+  proposalMessage,
   publicationChecklist,
   telegramMarkdown,
-} from '@/telegram-format'
-
-it('marks copy complete while tag resolution is in progress', () => {
-  const html = analysisHtml(fixture(), 'tags')
-  expect(html).toContain('✅ Rédaction des titres et résumés FR/EN')
-  expect(html).toContain('⏳ Recherche et résolution des tags')
-})
-
-it('renders Telegram inline HTML, quotes and escaped catalog labels', () => {
-  const item = fixture()
-  item.state.sourceUid = 'javascript-weekly'
-  item.state.draft!.fr.summary =
-    '**React** avec *CSS* et `a < b` : [exemple](https://example.com/?a=1&b=2 "Titre").'
-  const html = proposalHtml(item, cats)
-  expect(html).toContain(`🇫🇷 <b>${draft.fr.title}</b>`)
-  expect(html).toContain(
-    '<blockquote><b>React</b> avec <i>CSS</i> et <code>a &lt; b</code>'
-  )
-  expect(html).toContain(
-    '<a href="https://example.com/?a=1&amp;b=2">exemple</a>'
-  )
-  expect(html).toContain(
-    '<b>🗒️ Article</b>\n🏷️ React · CSS\n🔎 Source : <b>JavaScript Weekly</b>'
-  )
-  expect(html).not.toContain('imageAlt')
-  expect(html).not.toContain(draft.fr.imageAlt)
-  expect(html).toContain('✍️ Crédit : <b>Jane Doe</b>')
-  expect(html).not.toContain('─────')
-  item.state.draft!.credit = 'Jane <Doe> & co'
-  expect(proposalHtml(item, cats)).toContain(
-    '✍️ Crédit : <b>Jane &lt;Doe&gt; &amp; co</b>'
-  )
-  item.state.draft!.credit = null
-  expect(proposalHtml(item, cats)).not.toContain('✍️ Crédit')
-  expect(html).not.toContain(item.id)
-  expect(html).not.toContain(item.state.selectedOn)
-  expect(html).not.toContain('Version 1')
-  expect(
-    proposalHtml(item, {
-      ...cats,
-      sources: [{ ...cats.sources[0], name: '<script>& source' }],
-    })
-  ).toContain('&lt;script&gt;&amp; source')
-  expect(
-    keyboard(item, cats)
-      .inline_keyboard.flat()
-      .map((button) => button.text)
-  ).toStrictEqual([
-    '🟨 JavaScript Weekly',
-    '🗒️ Article',
-    '🗑 Annuler',
-    '🚀 Publier',
-  ])
-})
-it('does not interpret untrusted HTML or unsafe links and separates code entities', () => {
-  expect(
-    telegramMarkdown('<b>text</b> & [bad](javascript:alert(1))')
-  ).not.toContain('<b>text</b>')
-  expect(telegramMarkdown('[bad](http://example.com)')).not.toContain('<a ')
-  expect(telegramMarkdown('**bold `code` text**')).toBe(
-    '<b>bold </b><code>code</code><b> text</b>'
-  )
-})
-it('displays the model revision note with its version, and maps every format to an emoji', () => {
-  const item = fixture()
-  const next = structuredClone(draft)
-  next.fr.title = 'React : variantes simplifiées'
-  next.en.summary += ' An additional detail.'
-  item.state.revision = 2
-  item.state.revisionNote =
-    'Titres raccourcis et résumés recentrés sur les usages en équipe.'
-  item.state.draft = next
-  expect(proposalHtml(item, cats)).toMatch(
-    /^<i>Version 2 — Titres raccourcis et résumés recentrés sur les usages en équipe\.<\/i>/
-  )
-
-  for (const format of formats) {
-    item.state.draft.format = format
-    expect(proposalHtml(item, cats)).toMatch(/<b>[^a-zA-Z<]+ [^<]+<\/b>\n🏷️/)
-  }
-})
+} from '@/telegram/presenters/format'
+import {
+  formatKeyboard,
+  keyboard,
+  sourceKeyboard,
+} from '@/telegram/presenters/keyboards'
+import { caption, chunks } from '@/telegram/presenters/message'
 
 it('keeps a source chooser and ranks all sources without attributing one', () => {
   const item = fixture()
@@ -146,40 +72,6 @@ it('keeps a source chooser and ranks all sources without attributing one', () =>
     'Aucun',
   ])
 })
-
-it('keeps paragraph breaks and inline micro-examples in a single Telegram quotation', () => {
-  const item = fixture()
-  item.state.draft!.fr.summary =
-    'Un **repository GitHub** avec des états explicites.\n\nLa classe `flex items-center gap-2` rend cet exemple concret.'
-  expect(proposalHtml(item, cats)).toContain(
-    '<blockquote>Un <b>repository GitHub</b> avec des états explicites.\n\nLa classe <code>flex items-center gap-2</code> rend cet exemple concret.</blockquote>'
-  )
-})
-
-it('présente les doublons avec un lien FR échappé et des boutons explicites', () => {
-  const item = fixture()
-  item.status = 'duplicate'
-  item.state.duplicateMatches = [
-    {
-      title: 'React <Core> & TypeScript',
-      url: 'https://sebastien.rigaux.be/veille/liens/react-core',
-    },
-  ]
-  const html = duplicateHtml(item)
-  expect(html).toContain('🔎 <b>Ce lien a déjà été repéré !</b>')
-  expect(html).toContain(
-    '<a href="https://sebastien.rigaux.be/veille/liens/react-core">React &lt;Core&gt; &amp; TypeScript</a>'
-  )
-  expect(html).toContain('Rien ne sera publié sans ta confirmation')
-  const buttons = keyboard(item, cats).inline_keyboard.flat()
-  expect(buttons.map((button) => button.text)).toStrictEqual([
-    '✨ Créer une nouvelle proposition',
-    '🗑 Annuler',
-  ])
-  item.state.duplicateMatches = ['Ancienne fiche']
-  expect(duplicateHtml(item)).toContain('Ancienne fiche')
-})
-
 it('affiche les médias terminés, la fiche FR en cours et les étapes suivantes en attente', () => {
   const item = fixture()
   const media = {
@@ -224,12 +116,11 @@ it('omet les médias absents et ne coche pas une demande de publication encore i
   expect(pending.text).toContain('▫️ Publication dans Prismic')
   expect(pending.text).toContain('⏳ Vérification des deux versions')
   expect(pending.text).toContain('30 s')
-  item.state.publicationRequested = true
+  item.state.publication = { value: 'accepted', request: 'accepted' }
   expect(publicationChecklist(item, 'verify').text).toContain(
     '✅ Publication dans Prismic'
   )
 })
-
 it('orders all formats with the likeliest at the bottom and Other last', () => {
   const item = fixture()
   item.state.draft!.format = 'Release'
@@ -250,4 +141,113 @@ it('orders all formats with the likeliest at the bottom and Other last', () => {
   })
   delete item.state.draft!.formatRanking
   expect(formatKeyboard(item).inline_keyboard.flat()).toHaveLength(7)
+})
+
+it('preserves paragraphs, UTF-16 offsets, quotations, links and literal catalog labels', () => {
+  const item = fixture()
+  item.state.sourceUid = 'javascript-weekly'
+  item.state.draft!.fr.summary =
+    '**🚀 React** avec *CSS* et `a < b`.\n\n[exemple](https://example.com/?a=1&b=2).'
+  item.state.draft!.credit = 'Jane <Doe> & co'
+  const payload = proposalMessage(item, cats)
+  expect(payload.text).toContain(`🇫🇷 ${draft.fr.title}`)
+  expect(payload.text).toContain('🚀 React avec CSS et a < b.\n\nexemple.')
+  expect(payload.text).toContain('✍️ Crédit : Jane <Doe> & co')
+  expect(payload.text).not.toContain(draft.fr.imageAlt)
+  expect(payload.text).not.toContain('Version 1')
+  expect(payload.entities).toContainEqual({
+    type: 'bold',
+    offset: payload.text.indexOf('🚀 React'),
+    length: '🚀 React'.length,
+  })
+  expect(payload.entities).toContainEqual({
+    type: 'text_link',
+    offset: payload.text.indexOf('exemple'),
+    length: 7,
+    url: 'https://example.com/?a=1&b=2',
+  })
+  expect(
+    payload.entities.filter((entity) => entity.type === 'blockquote')
+  ).toHaveLength(2)
+  expect(
+    proposalMessage(item, {
+      ...cats,
+      sources: [{ ...cats.sources[0], name: '<script>& source' }],
+    }).text
+  ).toContain('<script>& source')
+  item.state.draft!.credit = null
+  expect(proposalMessage(item, cats).text).not.toContain('✍️ Crédit')
+  expect(JSON.parse(JSON.stringify(payload))).toStrictEqual(payload)
+})
+it('keeps untrusted HTML literal and prevents inline code overlapping other inline styles', () => {
+  expect(
+    telegramMarkdown('<b>text</b> & [bad](javascript:alert(1))').entities
+  ).toHaveLength(0)
+  expect(telegramMarkdown('[bad](http://example.com)').entities).toHaveLength(0)
+  const payload = telegramMarkdown('**bold `code` text**')
+  expect(payload).toStrictEqual({
+    text: 'bold code text',
+    entities: [
+      { type: 'bold', offset: 0, length: 5 },
+      { type: 'code', offset: 5, length: 4 },
+      { type: 'bold', offset: 9, length: 5 },
+    ],
+  })
+})
+it('shows revision notes, all resource formats, duplicate links and progress', () => {
+  const item = fixture()
+  item.state.revision = 2
+  item.state.revisionNote = 'Titres raccourcis.'
+  expect(proposalMessage(item, cats).text).toMatch(
+    /^Version 2 — Titres raccourcis\./
+  )
+
+  for (const format of formats) {
+    item.state.draft!.format = format
+    const payload = proposalMessage(item, cats)
+    expect(
+      payload.entities.some(
+        (entity) =>
+          entity.type === 'bold' && entity.offset < payload.text.indexOf('🏷️')
+      )
+    ).toBe(true)
+  }
+
+  item.state.duplicateMatches = [
+    {
+      title: 'React <Core> & TypeScript',
+      url: 'https://example.com/selection',
+    },
+  ]
+  const payload = duplicateMessage(item)
+  expect(payload.text).toContain('React <Core> & TypeScript')
+  expect(payload.entities).toContainEqual({
+    type: 'text_link',
+    offset: payload.text.indexOf('React'),
+    length: 25,
+    url: 'https://example.com/selection',
+  })
+  expect(analysisText(item, 'tags')).toContain(
+    '✅ Rédaction des titres et résumés FR/EN'
+  )
+})
+it('splits long messages without losing text, entities or surrogate pairs, including captions', () => {
+  const original = F.b('🚀'.repeat(2100))
+  const parts = chunks(original, 3501)
+  expect(parts.map((part) => part.text).join('')).toBe(original.text)
+
+  for (const part of parts) {
+    expect(part.text.length).toBeLessThanOrEqual(3501)
+    expect([...part.text].every((character) => character === '🚀')).toBe(true)
+    expect(part.entities).toStrictEqual([
+      { type: 'bold', offset: 0, length: part.text.length },
+    ])
+  }
+
+  expect(caption(F.a('🚀 exemple', 'https://example.com'))).toStrictEqual({
+    caption: '🚀 exemple',
+    caption_entities: [
+      { type: 'text_link', offset: 0, length: 10, url: 'https://example.com' },
+    ],
+  })
 })

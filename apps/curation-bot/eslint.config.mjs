@@ -33,5 +33,73 @@ export default defineConfig([
       '@typescript-eslint/unbound-method': 'off',
     },
   },
+  {
+    files: ['src/domain/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '@/features/**',
+                '@/telegram/**',
+                '@/infrastructure/**',
+                '**/features/**',
+                '**/telegram/**',
+                '**/infrastructure/**',
+                'grammy',
+                '@grammyjs/*',
+                'cloudflare:*',
+              ],
+              message:
+                'Le domaine reste indépendant des adaptateurs et des cas d’usage.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/features/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: [
+                '@/infrastructure/**',
+                '@/telegram/**',
+                '**/infrastructure/**',
+                '**/telegram/**',
+                'grammy',
+                '@grammyjs/*',
+                'cloudflare:*',
+              ],
+              message:
+                'Injecter un port de service depuis infrastructure/cloudflare.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/infrastructure/persistence/**/*.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@/telegram/**'],
+              message: 'Les projections appartiennent au domaine.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   prettier,
 ])

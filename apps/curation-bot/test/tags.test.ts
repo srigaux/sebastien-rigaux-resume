@@ -2,16 +2,16 @@ import { cats, draft, fixture } from '@test/fixtures'
 import { env } from 'cloudflare:workers'
 import { expect, it } from 'vitest'
 
-import { assertDraft, editorialSchema } from '@/domain'
-import { applyAction } from '@/flow'
-import { assertUnreservedTagProposals } from '@/prismic'
-import type { Steps } from '@/retry'
-import { Store } from '@/store'
+import { assertDraft, editorialSchema } from '@/domain/editorial'
 import {
   existingTagForProposal,
   normalizeTagName,
   validateTagProposals,
-} from '@/tags'
+} from '@/domain/tags'
+import { applyAction } from '@/infrastructure/cloudflare/actions'
+import type { Steps } from '@/infrastructure/cloudflare/retry'
+import { Store } from '@/infrastructure/persistence/store'
+import { assertUnreservedTagProposals } from '@/infrastructure/prismic/catalog'
 
 const copy = {
   name: 'React Server Components',
@@ -64,7 +64,7 @@ it('reserves journaled tag creations until Prismic exposes them and allows own r
   const store = new Store(env.DB)
   const first = fixture('u-tag-reservation')
   first.state.draft = { ...draft, newTags: [proposal] }
-  first.state.publicationStarted = true
+  first.state.publication = { value: 'writing', request: 'none' }
   await store.enqueue(first.id, 9910, '1', first.state, first.created_at)
   await store.save(first, 'publication_pending')
   const second = fixture('u-tag-reservation-next')
@@ -75,7 +75,7 @@ it('reserves journaled tag creations until Prismic exposes them and allows own r
   await expect(
     assertUnreservedTagProposals(env, first, cats)
   ).resolves.toBeUndefined()
-  first.state.publicationStarted = false
+  first.state.publication = { value: 'idle', request: 'none' }
   await store.save(first, 'review')
   await expect(
     assertUnreservedTagProposals(env, second, cats)
@@ -179,7 +179,7 @@ it('preserves retired selections in drafts created before tag proposals existed'
 })
 
 it('requires fresh approval when the proposed tag content changes', async () => {
-  const { pendingTagProposals, tagProposalKey } = await import('@/tags')
+  const { pendingTagProposals, tagProposalKey } = await import('@/domain/tags')
   const accepted = [tagProposalKey(proposal)]
   expect(pendingTagProposals({ newTags: [proposal] }, accepted)).toBe(false)
   expect(
@@ -195,8 +195,8 @@ it('requires fresh approval when the proposed tag content changes', async () => 
   expect(pendingTagProposals({}, accepted)).toBe(false)
 })
 it('creates accepted bilingual tags in the same migration as their links', async () => {
-  const { buildMigration } = await import('@/prismic')
-  const { tagProposalKey } = await import('@/tags')
+  const { buildMigration } = await import('@/infrastructure/prismic/documents')
+  const { tagProposalKey } = await import('@/domain/tags')
   const item = fixture()
   item.state.draft = { ...draft, newTags: [proposal] }
   expect(() => buildMigration(item, cats, {})).toThrow('non résolus')

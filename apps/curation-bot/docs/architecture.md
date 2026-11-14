@@ -1,0 +1,171 @@
+# Architecture du curation-bot
+
+Le bot transforme un lien en sélection éditoriale bilingue, soumise à validation humaine avant publication. XState décrit les décisions ; Cloudflare Workflows exécute et mémorise les effets. Aucun acteur XState ni timer en mémoire n’est nécessaire entre deux invocations.
+
+## Organisation et dépendances
+
+```text
+src/
+  domain/                    Modèles, schémas Zod, règles éditoriales, projections
+  features/
+    curation/                Machine, reducer, actions, préparation, ports
+    publication/             Machine, ports et cas d’usage publishSelection
+    recovery/                Machine, dialogue de résolution, ports et vues
+    shared/                  Port Steps et checkpoints
+  telegram/
+    commands/                Registre CommandGroup et groupes de commandes
+    handlers/                Composers : callbacks, prétraitement, messages
+    presenters/              Texte, entités, claviers et livraison des vues
+    client/                  Clients API, reçus et indicateur de saisie
+  infrastructure/
+    cloudflare/              Assemblage des ports, Workflow, cron, dispatch
+    persistence/             D1 : fiches, journal, reçus, file, suivi et reprise
+    prismic/                 Catalogue, documents, transport journalisé, webhook
+    editorial/               Context.dev, OpenAI, résolution Algolia des tags
+    observability/           Logs structurés et spans nettoyés
+  index.ts                   Entrées HTTP et cron
+```
+
+Les imports du domaine vers les fonctionnalités et les adaptateurs sont interdits. Les fonctionnalités déclarent leurs ports et n’importent ni Telegram, ni D1, ni Cloudflare. Les modules d’assemblage `infrastructure/cloudflare/curation.ts` et `recovery.ts` fournissent leurs implémentations. ESLint vérifie ces frontières. Un port `Steps` permet aux cas d’usage de nommer leurs effets durables sans dépendre du SDK Cloudflare.
+
+`PublicationServices` définit les opérations nécessaires à la publication. `CurationServices` étend ce contrat pour préparer une sélection puis la publier ; le cas d’usage de publication ne dépend pas des services de rédaction ou d’extraction.
+
+`CurationServices` expose extraction, rédaction, médias, catalogue, verrou et publication. `ActionServices` expose les effets limités des corrections. `RecoveryServices` expose le journal, les lectures de documents, la comparaison atomique de la situation et les notifications. Les machines elles-mêmes restent synchrones, sans accès réseau ni stockage.
+
+Les repositories possèdent leurs requêtes et transactions ; leur connexion D1 est privée. Les presenters purs construisent des payloads JSON `{ text, entities }`. Leur livraison possède les reçus et le suivi des messages, mais ne sauvegarde pas la fiche entière. `present()` retourne les métadonnées que le Workflow restaure puis sauvegarde dans une étape distincte.
+
+```mermaid
+flowchart LR
+  Telegram[Telegram] --> Worker[Worker HTTP et cron]
+  Worker --> Composers[Composers et CommandGroup]
+  Composers --> Inbox[D1 inbox et actions]
+  Worker --> Workflows[Cloudflare Workflows]
+  Workflows --> Curation[curationMachine]
+  Workflows --> Publication[publicationMachine]
+  Composers --> Recovery[recoveryMachine]
+  Curation --> Ports[Ports des cas d usage]
+  Publication --> Ports
+  Recovery --> Ports
+  Ports --> Repositories[Repositories D1]
+  Repositories --> D1[(D1)]
+  Ports --> R2[(R2)]
+  Ports --> Editorial[Context.dev et OpenAI et Algolia]
+  Ports --> Prismic[Prismic]
+  Ports --> Presenters[Presenters et client Telegram]
+  Presenters --> Telegram
+  Prismic --> Webhook[Webhook authentifie]
+  Webhook --> Worker
+  Webhook --> GitHub[GitHub Actions et site]
+```
+
+## Bibliothèques retenues
+
+| Bibliothèque           | Responsabilité                                                                                            |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- |
+| XState v5              | `resolveState` et `transition` purs, gardes, sous-états, sérialisation des valeurs et du contexte métier  |
+| Zod                    | Contrats d’actions, restauration de l’état, catalogue éditorial et réponses externes                      |
+| grammY `Composer`      | Composition des handlers après contrôle du chat et de l’utilisateur                                       |
+| `@grammyjs/commands`   | Routage depuis les mêmes métadonnées que `/help` et le menu administré                                    |
+| `@grammyjs/parse-mode` | Composition du texte et des entités typées, offsets UTF-16                                                |
+| `@grammyjs/auto-retry` | Réponses interactives : au plus un retry, attente maximale de deux secondes ; réseau et HTTP 5xx remontés |
+| Markdown-it            | Parsing du Markdown éditorial autorisé, sans HTML ni liens non HTTPS                                      |
+| Mermaid                | Documentation uniquement, dépendance de développement absente des imports Worker                          |
+
+Le client durable n’installe pas `auto-retry` : les reprises appartiennent aux étapes Workflow. La synchronisation du menu reste une opération d’administration : `pnpm telegram:webhook commands`. Elle n’est pas exécutée par update. Les anciennes commandes françaises indiquent leur équivalent anglais sans mutation.
+
+`menu`, `router`, `hydrate` et Conversations ne sont pas nécessaires : les claviers sont des fonctions utilisables depuis les updates, le cron et les Workflows ; l’attente humaine est déjà durable. Ajouter un second moteur de conversation compliquerait la propriété de l’état.
+
+Références : [transitions pures XState](https://stately.ai/docs/xstate/v5/pure-transitions), [commands](https://grammy.dev/plugins/commands), [parse-mode](https://grammy.dev/plugins/parse-mode), [auto-retry](https://grammy.dev/plugins/auto-retry).
+
+## Persistance et transactions
+
+`items.status`, `items.active` et `items.generation` sont les projections nécessaires à la file. `items.state` conserve le contexte sérialisable : révision, relecture, brouillon, références R2, décision de publication. L’état de curation se reconstruit avec `status` et `reviewMenu` ; `publication` conserve `{ value, request }`. `request` distingue une acceptation déjà acquise d’une incertitude lorsque le suivi passe en `attention`. Une session de récupération est conservée dans `cache`, avec token, mode, révision, génération et copie de l’opération examinée.
+
+Le schéma D1 existant est conservé. `stateSchema` restaure les nouvelles exécutions ; `HistoryRepository` lit une projection des anciennes fiches sans les faire entrer dans les machines. La bascule exige l’absence de parcours actifs ; elle ne migre pas un ancien Workflow en cours.
+
+```mermaid
+erDiagram
+  items ||--o{ actions : "FK item_id"
+  items ||--o| publication_checks : "FK item_id CASCADE"
+  items ||..o{ messages : "lien logique"
+  items ||..o{ operations : "lien logique"
+  items ||..o| publication_lock : "lien logique"
+  inbox ||..o{ actions : "update_id logique"
+  items ||..o{ cache : "cles de session logiques"
+  items {
+    TEXT id PK
+    TEXT chat_id
+    INTEGER update_id UK
+    TEXT status
+    INTEGER active
+    INTEGER generation
+    TEXT state
+    TEXT created_at
+  }
+  actions {
+    INTEGER id PK
+    INTEGER update_id UK
+    TEXT item_id FK
+    TEXT payload
+    INTEGER consumed
+  }
+  inbox {
+    INTEGER update_id PK
+    TEXT payload
+    INTEGER processed
+    INTEGER lease_until
+  }
+  messages {
+    TEXT chat_id PK
+    INTEGER message_id PK
+    TEXT item_id
+    INTEGER revision
+  }
+  operations {
+    TEXT key PK
+    TEXT item_id
+    TEXT target
+    TEXT request
+    TEXT status
+    TEXT response
+    TEXT updated_at
+  }
+  publication_lock {
+    TEXT repository PK
+    TEXT item_id
+  }
+  publication_checks {
+    TEXT item_id PK, FK
+    TEXT status
+    INTEGER attempts
+    INTEGER lease_until
+    INTEGER next_check_at
+    INTEGER notified
+    TEXT webhook_ref
+  }
+  cache {
+    TEXT key PK
+    TEXT value
+    INTEGER expires_at
+  }
+```
+
+Traits pleins : clés étrangères réellement déclarées. Pointillés : relations logiques sans contrainte SQL. Les deux champs PK de `messages` forment une clé composée. L’index partiel `one_active_per_chat` impose une seule fiche active par chat ; le schéma ne déclare pas de FK pour `operations`, `messages` ou `publication_lock`.
+
+Frontières importantes :
+
+- Une correction sauvegarde la fiche et consomme l’action dans un même `D1.batch`.
+- `finish` sauvegarde la fin, consomme les actions restantes et libère le verrou lorsque le résultat l’autorise.
+- La confirmation asynchrone actualise le suivi, la fiche et le verrou dans une transaction.
+- La récupération compare l’opération, la session, le token courant, la génération, la révision, l’inactivité, le verrou et l’absence de lease concurrente. La modification du journal et la remise en reprise sont groupées ; la décision humaine a son entrée d’audit.
+- Avant toute écriture Prismic, le Workflow persiste le checkpoint `checkpoint-publishing`. Après migration, `checkpoint-ids` précède la demande de publication. Les noms incluent génération, cycle et action pour que les reprises réutilisent les bons résultats.
+
+## Ajouter un élément
+
+**Commande :** ajouter sa métadonnée dans `src/commands.json`, son handler sous `telegram/commands/`, puis l’entrée du registre. Tester arguments, mention du bot, autorisation, absence de modification pour une entrée invalide et synchronisation administrative. Mettre à jour `/help` si un exemple est nécessaire.
+
+**Événement :** étendre le schéma discriminé dans `domain/events.ts`, le reducer et les transitions autorisées. Définir les commandes d’effet dans le port, leur exécution durable, le refus métier et les règles utilisées par le clavier. Tester refus, révision périmée, invalidation de l’approbation et restauration JSON ; mettre à jour le diagramme correspondant.
+
+**Service :** définir une interface dans la fonctionnalité, implémenter l’adaptateur dans `infrastructure/`, puis injecter cet adaptateur au point d’assemblage. Tester timeout, réponse perdue et replay si le service écrit. Une réponse HTTP réussie ne suffit pas à établir une garantie d’idempotence.
+
+**TSDoc :** documenter chaque export, type nommé, champ de contrat et méthode publique. Les champs des schémas Zod portent la documentation des types inférés. Décrire le rôle, les unités, les invariants, les effets de bord et les limites de reprise ; ne pas répéter les types des arguments. Ajouter des commentaires inline pour expliquer les transactions, checkpoints ou gardes dont la raison n’est pas immédiate. `docs:check` contrôle aussi la présence de ces commentaires d’API.

@@ -3,18 +3,23 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, it, vi } from 'vitest'
 
-import type { Env } from '@/domain'
-import { advance } from '@/flow'
+import {
+  publicationStarted,
+  publicationUnknown,
+} from '@/features/publication/machine'
 import worker from '@/index'
-import { verifyPublication } from '@/prismic'
+import { advance } from '@/infrastructure/cloudflare/curation'
+import type { Env } from '@/infrastructure/cloudflare/env'
 import {
   PUBLICATION_FALLBACK_DELAY_MS,
   reconcilePublications,
   recordPublicationWebhook,
   schedulePublicationCheck,
-} from '@/publication'
-import type { Steps } from '@/retry'
-import { Store } from '@/store'
+} from '@/infrastructure/cloudflare/publications'
+import type { Steps } from '@/infrastructure/cloudflare/retry'
+import { PublicationRepository } from '@/infrastructure/persistence/publication'
+import { Store } from '@/infrastructure/persistence/store'
+import { verifyPublication } from '@/infrastructure/prismic/documents'
 
 async function pending(
   status: 'accepted' | 'unknown' = 'accepted',
@@ -23,8 +28,8 @@ async function pending(
   const store = new Store(env.DB)
   const item = fixture('u990')
   item.state.publishedIds = ['fr-id', 'en-id']
-  item.state.publicationStarted = true
-  item.state.publicationRequested = status === 'accepted'
+  item.state.publication = { value: 'writing', request: 'none' }
+  item.state.publication = { value: status, request: status }
   await store.enqueue(item.id, 990, '1', item.state, item.created_at)
   await store.claim('1')
   await store.lock(env.PRISMIC_REPOSITORY, item.id)
@@ -117,6 +122,10 @@ it.each(['accepted', 'unknown'] as const)(
     const api = remote('ready')
     await reconcilePublications(env)
     expect((await store.get(item.id)).status).toBe('done')
+    expect((await store.get(item.id)).state.publication).toStrictEqual({
+      value: 'confirmed',
+      request: 'accepted',
+    })
     expect(
       (await env.DB.prepare('SELECT * FROM publication_lock').all()).results
     ).toHaveLength(0)
@@ -171,6 +180,28 @@ it('déduplique deux passages cron concurrents', async () => {
   await Promise.all([reconcilePublications(env), reconcilePublications(env)])
   expect(api.searches()).toBe(1)
   expect(api.writes()).toBe(0)
+})
+it('ne confirme pas une ancienne génération et conserve son verrou et son suivi', async () => {
+  const { item, store } = await pending('unknown')
+  await env.DB.prepare('UPDATE items SET generation=generation+1 WHERE id=?')
+    .bind(item.id)
+    .run()
+  expect(
+    await new PublicationRepository(env.DB).confirmPublication(
+      item,
+      env.PRISMIC_REPOSITORY
+    )
+  ).toBe(false)
+  expect((await store.get(item.id)).status).toBe('publication_pending')
+  expect((await store.get(item.id)).state.publication.value).toBe('unknown')
+  expect(await store.publicationBlocker('1')).toBeDefined()
+  expect(
+    await env.DB.prepare(
+      'SELECT status FROM publication_checks WHERE item_id=?'
+    )
+      .bind(item.id)
+      .first()
+  ).toStrictEqual({ status: 'unknown' })
 })
 it('réveille seulement une fiche déjà approuvée, après libération du verrou', async () => {
   const { store } = await pending()
@@ -252,7 +283,7 @@ it('une réponse de publication perdue reste inconnue sans renvoi aveugle', asyn
   )
   await advance(env, steps, 'lost', item, cats)
   expect(item.status).toBe('publication_pending')
-  expect(item.state.publicationUnknown).toBe(true)
+  expect(publicationUnknown(item.state)).toBe(true)
   expect(warning.mock.calls.map(([record]) => record)).toContainEqual(
     expect.objectContaining({
       event: 'publication.request.unknown',
@@ -289,7 +320,7 @@ it('valide localement avant toute écriture et attend une release précédente',
       itemId: item.id,
     })
   )
-  expect(item.state.publicationStarted).toBeUndefined()
+  expect(publicationStarted(item.state)).toBe(false)
   expect(
     (await env.DB.prepare('SELECT * FROM operations').all()).results
   ).toHaveLength(0)
@@ -442,11 +473,15 @@ it('recovers through an explicit bounded recheck after manual publication, witho
   ).toHaveLength(0)
 })
 it('pauses legacy jobs over budget without another remote availability request', async () => {
-  await pending('unknown')
+  const { item, store } = await pending('unknown')
   await env.DB.prepare('UPDATE publication_checks SET attempts=512').run()
   const api = remote('missing')
   await reconcilePublications(env)
   expect(api.searches()).toBe(0)
+  expect((await store.get(item.id)).state.publication).toStrictEqual({
+    value: 'attention',
+    request: 'unknown',
+  })
   expect(
     await env.DB.prepare(
       'SELECT status,attempts FROM publication_checks'

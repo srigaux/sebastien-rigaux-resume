@@ -32,5 +32,11 @@ export default defineConfig({
       },
     }),
   ],
-  test: { setupFiles: ['./test/setup.ts'], testTimeout: 30_000 },
+  test: {
+    deps: {
+      optimizer: { ssr: { enabled: true, include: ['@grammyjs/commands'] } },
+    },
+    setupFiles: ['./test/setup.ts'],
+    testTimeout: 30_000,
+  },
 })

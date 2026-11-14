@@ -3,14 +3,19 @@ import { env } from 'cloudflare:workers'
 import type { Update } from 'grammy/types'
 import { expect, it, vi } from 'vitest'
 
-import { Store } from '@/store'
-import {
-  clearItemButtons,
-  handleUpdate,
-  present as presentTagProposal,
-  publicationNotice,
-} from '@/telegram'
-import { tagProposalText } from '@/telegram-format'
+import { actionSchema } from '@/domain/events'
+import type { Steps } from '@/infrastructure/cloudflare/retry'
+import { Store } from '@/infrastructure/persistence/store'
+import { handleUpdate } from '@/telegram/bot'
+import { clearItemButtons } from '@/telegram/client/messages'
+import { present as presentTagProposal } from '@/telegram/presenters/delivery'
+import { tagProposalText } from '@/telegram/presenters/format'
+import { publicationNotice } from '@/telegram/presenters/progress'
+
+const actionSteps: Steps = {
+  do: async (_name, _config, callback) => callback(),
+  sleep: async () => {},
+}
 
 it('sends complete tag details once per revision and tracks replies separately', async () => {
   const calls = receiptApi()
@@ -57,7 +62,8 @@ it('sends complete tag details once per revision and tracks replies separately',
 it.each([false, true])(
   'met à jour une checklist puis la remplace par la proposition sans média : file=%s',
   async (queued) => {
-    const { analysisNotice, present } = await import('@/telegram')
+    const { present } = await import('@/telegram/presenters/delivery')
+    const { analysisNotice } = await import('@/telegram/presenters/progress')
     const { cats } = await import('@test/fixtures')
     const calls = receiptApi()
     const store = new Store(env.DB)
@@ -116,7 +122,7 @@ it.each([false, true])(
 )
 
 it('une erreur de progression Telegram n’interrompt pas l’analyse et une annulation retire les boutons', async () => {
-  const { analysisNotice } = await import('@/telegram')
+  const { analysisNotice } = await import('@/telegram/presenters/progress')
   const item = fixture('u971')
   item.state.draft = undefined
   const store = new Store(env.DB)
@@ -141,7 +147,7 @@ it('retrouve le verrou d’une publication inactive avec les commandes sans iden
   const store = new Store(env.DB)
   const failed = fixture('u967')
   const waiting = fixture('u974')
-  failed.state.publicationStarted = true
+  failed.state.publication = { value: 'writing', request: 'none' }
   failed.state.error = 'Réponse Prismic manquante'
   await store.enqueue(failed.id, 967, '1', failed.state, failed.created_at)
   await store.claim('1')
@@ -182,7 +188,7 @@ it('retrouve le verrou d’une publication inactive avec les commandes sans iden
 })
 
 it('envoie une nouvelle erreur après chaque reprise, sans modifier une ancienne proposition', async () => {
-  const { present } = await import('@/telegram')
+  const { present } = await import('@/telegram/presenters/delivery')
   const { cats } = await import('@test/fixtures')
   telegramApi()
   const item = fixture('u-error-notice')
@@ -314,7 +320,7 @@ it('n’enregistre pas une ancienne réponse et déduplique les callbacks', asyn
 })
 
 it('présente les textes sans envoyer les médias, y compris lors des corrections', async () => {
-  const { present } = await import('@/telegram')
+  const { present } = await import('@/telegram/presenters/delivery')
   const { cats } = await import('@test/fixtures')
   const calls: Array<{ method: string; body?: Record<string, any> }> = []
   let messageId = 1000
@@ -370,8 +376,8 @@ it('présente les textes sans envoyer les médias, y compris lors des correction
   const messages = calls.filter((call) => call.method === 'sendMessage')
   expect(messages).toHaveLength(2)
   expect(messages[1].body).toMatchObject({
-    parse_mode: 'HTML',
-    text: expect.stringContaining('<i>Version 2 — titres modifiés.</i>'),
+    entities: expect.any(Array),
+    text: expect.stringContaining('Version 2 — titres modifiés.'),
   })
   expect(
     messages[1]
@@ -481,7 +487,7 @@ function receiptApi(mode: 'normal' | 'deleted' | 'network' = 'normal') {
 }
 
 it('replaces the durable receipt with the proposal, tolerates replay and keeps revisions separate', async () => {
-  const { present } = await import('@/telegram')
+  const { present } = await import('@/telegram/presenters/delivery')
   const { cats } = await import('@test/fixtures')
   const calls = receiptApi()
   const store = new Store(env.DB)
@@ -501,7 +507,7 @@ it('replaces the durable receipt with the proposal, tolerates replay and keeps r
   const edited = calls.find((call) => call.method === 'editMessageText')!
   expect(edited.body).toMatchObject({
     message_id: 1001,
-    parse_mode: 'HTML',
+    entities: expect.any(Array),
     text: expect.stringContaining('🇫🇷'),
   })
   expect(
@@ -527,12 +533,14 @@ it('replaces the durable receipt with the proposal, tolerates replay and keeps r
   expect(
     calls.filter((call) => call.method === 'editMessageText')
   ).toHaveLength(2)
+  // The workflow owns persistence; presenters only return delivery metadata.
+  await store.save(item)
   await handleUpdate(env, update(502, 'valider', 1001))
   expect(await store.nextAction(item.id)).toBeUndefined()
 })
 
 it('sends a replacement if the original receipt was deleted', async () => {
-  const { present } = await import('@/telegram')
+  const { present } = await import('@/telegram/presenters/delivery')
   const { cats } = await import('@test/fixtures')
   const calls = receiptApi('deleted')
   const store = new Store(env.DB)
@@ -557,7 +565,7 @@ it('sends a replacement if the original receipt was deleted', async () => {
 })
 
 it('does not send a duplicate proposal after an edit with an unknown network result', async () => {
-  const { present } = await import('@/telegram')
+  const { present } = await import('@/telegram/presenters/delivery')
   const { cats } = await import('@test/fixtures')
   const calls = receiptApi('network')
   const store = new Store(env.DB)
@@ -574,7 +582,8 @@ it('does not send a duplicate proposal after an edit with an unknown network res
 })
 
 it('turns the initial receipt into the image and sends the complete texts separately', async () => {
-  const { present, sendPreview } = await import('@/telegram')
+  const { present } = await import('@/telegram/presenters/delivery')
+  const { sendPreview } = await import('@/telegram/presenters/media')
   const { cats } = await import('@test/fixtures')
   const calls = receiptApi()
   const store = new Store(env.DB)
@@ -595,7 +604,7 @@ it('turns the initial receipt into the image and sends the complete texts separa
   const media = calls.find((call) => call.method === 'editMessageMedia')!
   expect(media.body).toMatchObject({
     message_id: 1001,
-    media: { type: 'photo', parse_mode: 'HTML' },
+    media: { type: 'photo', caption_entities: expect.any(Array) },
   })
   expect(calls.some((call) => call.method === 'sendPhoto')).toBe(false)
   expect(calls.some((call) => call.method === 'sendChatAction')).toBe(true)
@@ -623,8 +632,8 @@ it('turns the initial receipt into the image and sends the complete texts separa
 })
 
 it('acknowledges each correction once and replaces that receipt with the new revision', async () => {
-  const { present } = await import('@/telegram')
-  const { applyAction } = await import('@/flow')
+  const { present } = await import('@/telegram/presenters/delivery')
+  const { applyAction } = await import('@/infrastructure/cloudflare/actions')
   const { cats } = await import('@test/fixtures')
   const calls = receiptApi()
   const store = new Store(env.DB)
@@ -691,14 +700,17 @@ it.each([false, true])(
     telegramApi()
     const store = new Store(env.DB)
     const item = fixture('u710')
-    item.state.publicationStarted = started
+    item.state.publication = {
+      value: started ? 'writing' : 'idle',
+      request: 'none',
+    }
     await store.enqueue(item.id, 710, '1', item.state, item.created_at)
     await store.claim('1')
     await store.enqueue(
       'u711',
       711,
       '1',
-      { ...item.state, publicationStarted: false },
+      { ...item.state, publication: { value: 'idle', request: 'none' } },
       item.created_at
     )
     await handleUpdate(env, update(712, '/reset'))
@@ -725,6 +737,46 @@ it('help et les commandes inconnues ne deviennent pas des corrections', async ()
     bodies.some((body) => body.includes('/reset') && body.includes('/retry'))
   ).toBe(true)
 })
+it.each([
+  '/cancel invalid',
+  '/retry u1 unexpected',
+  '/cancel@someone_else_bot',
+])('ignore une commande mal adressée ou mal formée : %s', async (command) => {
+  telegramApi()
+  const store = new Store(env.DB)
+  const item = fixture('u725')
+  await store.enqueue(item.id, 725, '1', item.state, item.created_at)
+  await store.claim('1')
+  await handleUpdate(env, update(726, command))
+  expect(await store.nextAction(item.id)).toBeUndefined()
+  expect((await store.get(item.id)).active).toBe(1)
+})
+
+it('accepte une commande mentionnée et ne synchronise jamais le menu pendant une update', async () => {
+  telegramApi()
+  const store = new Store(env.DB)
+  const item = fixture('u727')
+  await store.enqueue(item.id, 727, '1', item.state, item.created_at)
+  await store.claim('1')
+  const { botInfo } = await import('@/telegram/bot')
+  await handleUpdate(
+    env,
+    update(
+      728,
+      `/CANCEL@${botInfo?.username ?? 'curation_test_bot'} ${item.id}`
+    )
+  )
+  expect((await store.nextAction(item.id))?.action).toMatchObject({
+    kind: 'cancel',
+    revision: 1,
+  })
+  expect(
+    vi
+      .mocked(fetch)
+      .mock.calls.some(([url]) => String(url).endsWith('setMyCommands'))
+  ).toBe(false)
+})
+
 it('un reset rejoué ne peut pas annuler une nouvelle fiche active', async () => {
   telegramApi()
   await handleUpdate(env, update(730, '/reset'))
@@ -799,7 +851,8 @@ it('réutilise le message de publication lors d’une reprise et le remplace par
 it.each([false, true])(
   'un lien sorti de la file envoie sa proposition en bas sans modifier l’accusé : image=%s',
   async (withImage) => {
-    const { present, sendPreview } = await import('@/telegram')
+    const { present } = await import('@/telegram/presenters/delivery')
+    const { sendPreview } = await import('@/telegram/presenters/media')
     const { cats } = await import('@test/fixtures')
     const calls = receiptApi()
     const store = new Store(env.DB)
@@ -852,7 +905,7 @@ it.each([false, true])(
 )
 
 it('préserve aussi les accusés anciens dont l’origine immédiate ou différée est inconnue', async () => {
-  const { present } = await import('@/telegram')
+  const { present } = await import('@/telegram/presenters/delivery')
   const { cats } = await import('@test/fixtures')
   const calls = receiptApi()
   const store = new Store(env.DB)
@@ -907,8 +960,8 @@ it('un échec Telegram de progression ne fait pas échouer une opération Prismi
 })
 
 it('edits the same proposal through source selection, reselection and none', async () => {
-  const { present } = await import('@/telegram')
-  const { applyAction } = await import('@/flow')
+  const { present } = await import('@/telegram/presenters/delivery')
+  const { applyAction } = await import('@/infrastructure/cloudflare/actions')
   const { cats } = await import('@test/fixtures')
   const calls = receiptApi()
   const item = fixture('u-source-edit')
@@ -916,13 +969,13 @@ it('edits the same proposal through source selection, reselection and none', asy
   const messageId = item.state.proposalMessageId
 
   for (const value of ['src-js', 'none']) {
-    await applyAction(env, {} as never, 'source-test', item, cats, {
+    await applyAction(env, actionSteps, 'source-test', item, cats, {
       kind: 'sources',
       revision: item.state.revision,
     })
     await present(env, item, cats)
     expect(item.state.proposalMessageId).toBe(messageId)
-    await applyAction(env, {} as never, 'source-test', item, cats, {
+    await applyAction(env, actionSteps, 'source-test', item, cats, {
       kind: 'source',
       value,
       revision: item.state.revision,
@@ -951,7 +1004,7 @@ it('edits the same proposal through source selection, reselection and none', asy
   expect(await new Store(env.DB).cache(cacheKey)).toBeUndefined()
   expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
   const last = calls.filter((call) => call.method === 'editMessageText').at(-1)!
-  expect(last.body.text).toContain('🔎 Source : <b>Aucune</b>')
+  expect(last.body.text).toContain('🔎 Source : Aucune')
   expect(last.body.reply_markup.inline_keyboard[0][0].text).toBe(
     '🔎 Choisir la source'
   )
@@ -1013,7 +1066,7 @@ it('renders a paginated queue with titles and keeps the active review intact whe
     .mock.calls.filter(([url]) => String(url).endsWith('sendMessage'))
     .at(-1)!
   const body = JSON.parse(String(response[1]?.body))
-  expect(body.parse_mode).toBe('HTML')
+  expect(body.entities).toBeDefined()
   expect(body.text).toContain('11 liens')
   expect(body.text).toContain(parked.state.draft!.fr.title)
   expect(body.text).toContain('Page 1/2')
@@ -1025,8 +1078,8 @@ it('renders a paginated queue with titles and keeps the active review intact whe
 })
 
 it('changes format in the same message, preserves text and rejects stale choices', async () => {
-  const { present } = await import('@/telegram')
-  const { applyAction } = await import('@/flow')
+  const { present } = await import('@/telegram/presenters/delivery')
+  const { applyAction } = await import('@/infrastructure/cloudflare/actions')
   const { cats } = await import('@test/fixtures')
   const calls = receiptApi()
   const item = fixture('u-format-edit')
@@ -1034,29 +1087,29 @@ it('changes format in the same message, preserves text and rejects stale choices
   await present(env, item, cats)
   const messageId = item.state.proposalMessageId
 
-  for (const value of ['Release', 'Other']) {
-    await applyAction(env, {} as never, 'type-test', item, cats, {
+  for (const value of ['Release', 'Other'] as const) {
+    await applyAction(env, actionSteps, 'type-test', item, cats, {
       kind: 'formats',
       revision: item.state.revision,
     })
     await present(env, item, cats)
     const rev = item.state.revision
     expect(
-      await applyAction(env, {} as never, 'type-test', item, cats, {
+      actionSchema.safeParse({
         kind: 'format',
         value: 'invented',
         revision: rev,
-      })
-    ).toBeTruthy()
+      }).success
+    ).toBe(false)
     expect(item.state.revision).toBe(rev)
-    await applyAction(env, {} as never, 'type-test', item, cats, {
+    await applyAction(env, actionSteps, 'type-test', item, cats, {
       kind: 'format',
       value,
       revision: rev,
     })
     expect(item.state.approvedRevision).toBeUndefined()
     expect(
-      await applyAction(env, {} as never, 'type-test', item, cats, {
+      await applyAction(env, actionSteps, 'type-test', item, cats, {
         kind: 'format',
         value: 'Video',
         revision: rev,

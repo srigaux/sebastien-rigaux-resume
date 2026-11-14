@@ -3,7 +3,7 @@ import { applyD1Migrations } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { afterEach, beforeEach, vi } from 'vitest'
 
-import type { Env as AppEnv } from '@/domain'
+import type { Env as AppEnv } from '@/infrastructure/cloudflare/env'
 
 declare global {
   // Cloudflare requires namespace/interface merging for test bindings.

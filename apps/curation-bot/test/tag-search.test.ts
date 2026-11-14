@@ -2,13 +2,12 @@ import { cats, fixture } from '@test/fixtures'
 import { env } from 'cloudflare:workers'
 import { expect, it, vi } from 'vitest'
 
-import { resolveTags } from '@/tag-editor'
+import { conceptQueries, supportedConcepts } from '@/domain/tag-concepts'
+import { resolveTags } from '@/infrastructure/editorial/tag-editor'
 import {
-  conceptQueries,
   searchTagCandidates,
-  supportedConcepts,
   tagSearchRecord,
-} from '@/tag-search'
+} from '@/infrastructure/editorial/tag-search'
 
 it('searches explicit acronyms independently of a long translated concept name', () => {
   expect(

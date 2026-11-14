@@ -3,10 +3,13 @@ import { introspectWorkflowInstance } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { expect, it, vi } from 'vitest'
 
-import type { Env } from '@/domain'
 import { dispatch } from '@/index'
-import { reconcilePublications, recordPublicationWebhook } from '@/publication'
-import { Store } from '@/store'
+import type { Env } from '@/infrastructure/cloudflare/env'
+import {
+  reconcilePublications,
+  recordPublicationWebhook,
+} from '@/infrastructure/cloudflare/publications'
+import { Store } from '@/infrastructure/persistence/store'
 
 async function queuedChoice(store: Store, id: string, update: number) {
   const next = fixture(id)
@@ -441,7 +444,7 @@ it('interrompt un Retry-After de 15 minutes pour annuler sans attendre ni appele
 it('ne termine pas un workflow si la publication a déjà commencé', async () => {
   const store = new Store(env.DB)
   const item = fixture('u904')
-  item.state.publicationStarted = true
+  item.state.publication = { value: 'writing', request: 'none' }
   await store.enqueue(item.id, 904, '1', item.state, item.created_at)
   await store.claim('1')
   await store.addAction(906, item, { kind: 'cancel', revision: 1 })

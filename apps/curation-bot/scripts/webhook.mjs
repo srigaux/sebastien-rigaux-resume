@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
+import { CommandGroup } from '@grammyjs/commands'
+
 const commands = JSON.parse(
   readFileSync(new URL('../src/commands.json', import.meta.url), 'utf8')
 )
@@ -44,7 +46,16 @@ export async function main(
     }
 
     const scope = { type: 'chat', chat_id: env.TELEGRAM_CHAT_ID }
-    await api('setMyCommands', { commands, scope })
+    const registry = new CommandGroup()
+
+    for (const command of commands) {
+      registry.command(command.command, command.description).addToScope(scope)
+    }
+
+    for (const args of registry.toArgs().scopes) {
+      await api('setMyCommands', args)
+    }
+
     await api('setChatMenuButton', {
       chat_id: env.TELEGRAM_CHAT_ID,
       menu_button: { type: 'commands' },

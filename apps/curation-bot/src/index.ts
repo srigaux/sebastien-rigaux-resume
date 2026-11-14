@@ -1,27 +1,36 @@
 import type { Update } from 'grammy/types'
 
-import { dispatchQueue } from '@/dispatch'
-import type { Env } from '@/domain'
-import { errorFields, log, observe, withContext } from '@/observability'
-import { handlePrismicWebhook } from '@/prismic-webhook'
-import { reconcilePublications } from '@/publication'
-import { handleUpdate } from '@/telegram'
+import { dispatchQueue } from '@/infrastructure/cloudflare/dispatch'
+import type { Env } from '@/infrastructure/cloudflare/env'
+import { reconcilePublications } from '@/infrastructure/cloudflare/publications'
+import {
+  errorFields,
+  log,
+  observe,
+  withContext,
+} from '@/infrastructure/observability/index'
+import { InboxRepository } from '@/infrastructure/persistence/inbox'
+import { Store } from '@/infrastructure/persistence/store'
+import { handlePrismicWebhook } from '@/infrastructure/prismic/webhook'
+import { handleUpdate } from '@/telegram/bot'
 
-export { CurationWorkflow } from '@/workflow'
+/** Expose l’entrée Workflow attendue par le binding Wrangler. */
+export { CurationWorkflow } from '@/infrastructure/cloudflare/workflow'
 
+/** Traite les updates persistés sous lease, dans l’ordre. Un échec conserve l’update pour une reprise ultérieure par le cron. */
 export async function drainInbox(env: Env) {
-  const rows = await env.DB.prepare(
-    'SELECT update_id,payload FROM inbox WHERE processed=0 AND lease_until<? ORDER BY update_id LIMIT 20'
-  )
-    .bind(Date.now())
-    .all<{ update_id: number; payload: string }>()
+  if (await new Store(env.DB).processingSuspended()) {
+    return
+  }
+
+  const rows = await new InboxRepository(env.DB).pendingUpdates(Date.now())
 
   for (const row of rows.results) {
-    const lease = await env.DB.prepare(
-      'UPDATE inbox SET lease_until=? WHERE update_id=? AND processed=0 AND lease_until<?'
+    const lease = await new InboxRepository(env.DB).claimUpdate(
+      Date.now() + 120_000,
+      row.update_id,
+      Date.now()
     )
-      .bind(Date.now() + 120_000, row.update_id, Date.now())
-      .run()
 
     if (!lease.meta.changes) {
       continue
@@ -33,9 +42,7 @@ export async function drainInbox(env: Env) {
           handleUpdate(env, JSON.parse(row.payload) as Update)
         )
       )
-      await env.DB.prepare('UPDATE inbox SET processed=1 WHERE update_id=?')
-        .bind(row.update_id)
-        .run()
+      await new InboxRepository(env.DB).completeUpdate(row.update_id)
     } catch (error) {
       log(
         'inbox.failed',
@@ -48,12 +55,15 @@ export async function drainInbox(env: Env) {
   }
 }
 
+/** Vide le lot disponible de l’inbox puis démarre ou réveille le travail de curation. */
 export async function dispatch(env: Env) {
   await drainInbox(env)
   await dispatchQueue(env)
 }
 
+/** Entrées HTTP et cron du Worker ; authentifient, persistent puis délèguent aux adaptateurs. */
 export default {
+  /** Authentifie les webhooks, conserve l’update avant accusé et lance son traitement en arrière-plan. */
   async fetch(
     request: Request,
     env: Env,
@@ -126,12 +136,16 @@ export default {
       return new Response('OK')
     }
 
+    if (await new Store(env.DB).processingSuspended()) {
+      return new Response('Processing suspended', { status: 503 })
+    }
+
     const traceId = crypto.randomUUID()
-    const receipt = await env.DB.prepare(
-      'INSERT OR IGNORE INTO inbox(update_id,payload,received_at) VALUES(?,?,?)'
+    const receipt = await new InboxRepository(env.DB).receiveUpdate(
+      update.update_id,
+      body,
+      new Date().toISOString()
     )
-      .bind(update.update_id, body, new Date().toISOString())
-      .run()
     log(receipt.meta.changes ? 'telegram.accepted' : 'telegram.duplicate', {
       traceId,
       updateId: update.update_id,
@@ -146,7 +160,12 @@ export default {
     )
     return new Response('OK')
   },
+  /** Réconcilie les publications puis reprend inbox et file, sauf suspension opérateur. */
   async scheduled(_event: ScheduledController, env: Env) {
+    if (await new Store(env.DB).processingSuspended()) {
+      return
+    }
+
     try {
       await observe(
         'scheduled.publications',
