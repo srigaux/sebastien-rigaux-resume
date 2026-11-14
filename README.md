@@ -119,10 +119,9 @@ sont exclus de la détection des classes inconnues. Prettier garde la gestion
 des retours à la ligne ; le retour à la ligne des classes par ESLint est désactivé
 pour éviter des corrections contradictoires.
 
-Les sorties générées, caches, fichiers publics, outils de `.agents/` et toute
-l’application `apps/n8n-curation/` sont exclus du lint. n8n ne possède pas de script
-`lint` et ne participe pas aux commandes récursives. VS Code sélectionne le répertoire de travail de chaque app, recommande
-l'extension ESLint et applique ses corrections lors
+Les sorties générées, caches, fichiers publics et outils de `.agents/` sont
+exclus du lint. VS Code sélectionne le répertoire de travail de chaque app,
+recommande l'extension ESLint et applique ses corrections lors
 d'un enregistrement explicite. `lint:fix` modifie les sources : vérifier son diff.
 L'ajout de la configuration ne corrige pas les diagnostics du code existant ;
 `pnpm lint` les signale et échoue tant que des erreurs restent présentes.
@@ -140,7 +139,7 @@ pnpm hooks:install
 Avant chaque commit, Lefthook lance `lint-staged` sur les fichiers indexés.
 Les fichiers JavaScript, TypeScript et Astro passent par ESLint avec correction
 automatique, puis Prettier. Les autres formats reconnus passent par Prettier.
-Les exclusions propres à chaque outil restent appliquées, dont n8n pour ESLint.
+Les exclusions propres à chaque outil restent appliquées.
 Les corrections sont remises dans l'index par lint-staged ; sa sauvegarde et sa
 gestion des fichiers partiellement indexés restent activées par défaut.
 Un diagnostic ESLint restant, même un avertissement, bloque le commit.
@@ -155,8 +154,8 @@ Pour lancer les mêmes validations manuellement :
 pnpm prepush
 ```
 
-Les tests ne font pas partie du hook : le test `credit` du bot et deux tests
-d'exports n8n échouent actuellement. Ils restent disponibles via `pnpm test`.
+Les tests ne font pas partie du hook : le test `credit` du bot échoue actuellement.
+Ils restent disponibles via `pnpm test`.
 Le build n'est pas exécuté par le hook. En CI, le paquet Lefthook n'installe pas
 les hooks lorsque `CI=true` ; les validations doivent être lancées explicitement
 par le workflow pour protéger aussi les contributions sans hooks locaux.
@@ -220,6 +219,5 @@ Une installation à la racine (`pnpm install --frozen-lockfile`) couvre toutes l
 - `apps/website-astro` : site Astro et tests de ses exports.
 - `apps/curation-bot` : bot Telegram sur Cloudflare.
 - `apps/cms-prismic` : modèles, types et outillage Prismic.
-- `apps/n8n-curation` : générateur et exports des workflows n8n.
 
-`pnpm dev`, `pnpm build`, `pnpm preview` et `pnpm astro` ciblent le site. `pnpm check` et `pnpm test` vérifient le workspace et les outils de curation. `pnpm check:watch-build` valide les exports après le build. Pour une app précise : `pnpm --filter curation-bot check` ou `pnpm --filter n8n-curation build`. Les scripts des skills, les données de `docs/` et les états privés `.local/` restent à la racine. `.env.local` reste à la racine ; `.dev.vars` appartient au bot.
+`pnpm dev`, `pnpm build`, `pnpm preview` et `pnpm astro` ciblent le site. `pnpm check` et `pnpm test` vérifient le workspace et les outils de curation. `pnpm check:watch-build` valide les exports après le build. Pour une app précise : `pnpm --filter curation-bot check` ou `pnpm --filter website-astro test`. Les scripts des skills, les données de `docs/` et les états privés `.local/` restent à la racine. `.env.local` reste à la racine ; `.dev.vars` appartient au bot.

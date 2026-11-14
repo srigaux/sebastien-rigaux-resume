@@ -5,12 +5,7 @@ import importX from 'eslint-plugin-import-x'
 import { defineConfig } from 'eslint/config'
 
 export function projectImports(directory, { tooling = false } = {}) {
-  const appDirectories = [
-    'website-astro',
-    'curation-bot',
-    'cms-prismic',
-    'n8n-curation',
-  ]
+  const appDirectories = ['website-astro', 'curation-bot', 'cms-prismic']
   const zones = tooling
     ? []
     : appDirectories
@@ -77,8 +72,6 @@ export function projectImports(directory, { tooling = false } = {}) {
                   'website-astro/**',
                   'curation-bot',
                   'curation-bot/**',
-                  'n8n-curation',
-                  'n8n-curation/**',
                 ],
                 message:
                   'Apps are independent. Extract shared code into a package with public exports.',
