@@ -40,7 +40,7 @@ export function incidentFor(item: Item): Incident {
     heading: linkHeading(item),
     revision: item.state.revision,
     itemId: item.id,
-    generation: item.generation,
+    generation: item.state.diagnostic?.generation ?? item.generation,
     error: item.state.error ?? 'Traitement interrompu.',
     diagnostic: item.state.diagnostic,
     buttons: controls.inline_keyboard as Incident['buttons'],

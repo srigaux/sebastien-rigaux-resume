@@ -64,3 +64,26 @@ it('borne les diagnostics, préserve leurs offsets et masque les secrets', () =>
     'Lien : u42'
   )
 })
+
+it('explique le quota Cloudflare sans copier son message brut et conserve la génération de l’incident', async () => {
+  const error = new Error(
+    'Too many subrequests by single Worker invocation. To configure this limit, refer to https://developers.cloudflare.com/workers/wrangler/configuration/#limits'
+  )
+  const diagnostic = captureDiagnostic(error, 'g1-c4-publication-preflight')
+  expect(diagnostic).toMatchObject({
+    provider: 'Cloudflare Workers',
+    generation: 1,
+    reasonCode: 'worker_subrequests',
+  })
+  expect(diagnostic.cause).toContain('sous-requêtes')
+  const { classify } = await import('@/infrastructure/cloudflare/retry')
+  expect(classify(error).retryable).toBe(false)
+  const { errorText } = await import('@/domain/errors')
+  expect(errorText(error)).toContain('Cloudflare')
+  const { incidentFor } = await import('@/telegram/presenters/diagnostic')
+  const { fixture } = await import('@test/fixtures')
+  const item = fixture()
+  item.generation = 2
+  item.state.diagnostic = diagnostic
+  expect(incidentFor(item).generation).toBe(1)
+})

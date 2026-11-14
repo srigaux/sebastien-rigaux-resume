@@ -155,6 +155,23 @@ export class CurationWorkflow extends WorkflowEntrypoint<
           })
         }
 
+        if (
+          item.status === 'queued' &&
+          item.state.approvedRevision === item.state.revision
+        ) {
+          // Cette génération démarre avec son propre budget de sous-requêtes.
+          // Le retour visuel précède le catalogue frais et toute écriture Prismic.
+          await step.do(
+            `${prefix}-prepare-publication`,
+            stepConfig,
+            async () => {
+              await publicationNotice(this.env, item)
+              await clearItemButtons(this.env, item)
+              return true
+            }
+          )
+        }
+
         cats = await retry(step, `${prefix}-catalog`, () => catalog(this.env))
         await advance(this.env, step, prefix, item, cats)
       } catch (error) {
@@ -339,6 +356,22 @@ export class CurationWorkflow extends WorkflowEntrypoint<
       )
 
       if (!committed) {
+        return
+      }
+
+      if (
+        accepted &&
+        (item.status as Item['status']) === 'queued' &&
+        item.state.approvedRevision === item.state.revision &&
+        !publicationStarted(item.state)
+      ) {
+        // Ne pas cumuler préparation, corrections et publication dans la même
+        // invocation : les step.do ne réinitialisent pas le quota Cloudflare.
+        await step.do(`${prefix}-handoff-publication`, stepConfig, async () => {
+          await store.rotate(item)
+          await dispatchQueue(this.env)
+          return true
+        })
         return
       }
 

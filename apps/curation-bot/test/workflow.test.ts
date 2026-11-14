@@ -240,6 +240,8 @@ it('libère la file dès l’acceptation sans attendre le contrôle cron des deu
       }
 
       if (url.includes('migration-release/publish')) {
+        // eslint-disable-next-line vitest/no-conditional-expect
+        expect((await store.get(item.id)).generation).toBe(1)
         // Ordering assertions belong to the mocked publish endpoint.
         // eslint-disable-next-line vitest/no-conditional-expect
         expect(
@@ -300,6 +302,10 @@ it('libère la file dès l’acceptation sans attendre le contrôle cron des deu
   const id = 'workflow-test-publish'
   const inspector = await introspectWorkflowInstance(env.CURATION, id)
   const next = await queuedChoice(store, 'u951', 951)
+  const publication = await introspectWorkflowInstance(
+    env.CURATION,
+    `${item.id}-g1`
+  )
 
   try {
     await inspector.modify(async (m) => {
@@ -311,8 +317,10 @@ it('libère la file dès l’acceptation sans attendre le contrôle cron des deu
     await store.addAction(903, item, { kind: 'approve', revision: 1 })
     await (await env.CURATION.get(id)).sendEvent({ type: 'input', payload: {} })
     await inspector.waitForStatus('complete')
+    await publication.waitForStatus('complete')
     const finished = await store.get(item.id)
     expect(finished.status).toBe('publication_pending')
+    expect(finished.generation).toBe(1)
     expect(finished.active).toBe(0)
     expect(finished.state.publishedIds).toStrictEqual(['live-fr', 'live-en'])
     expect(publishCalls).toBe(1)
@@ -353,6 +361,7 @@ it('libère la file dès l’acceptation sans attendre le contrôle cron des deu
       (await env.DB.prepare('SELECT * FROM publication_lock').all()).results
     ).toHaveLength(0)
   } finally {
+    await publication.dispose()
     await inspector.dispose()
     await next.dispose()
   }

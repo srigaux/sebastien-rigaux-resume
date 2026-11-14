@@ -106,3 +106,11 @@ Vérification manuelle après déploiement : envoyer un lien, vérifier le suivi
 Les tests locaux simulent erreurs fournisseur, messages supprimés, rejeux et erreurs Telegram. Ne pas provoquer une écriture incertaine en production pour vérifier l’interface. « Détails techniques » affiche le diagnostic de l’incident sélectionné : `itemId`, génération, trace, requête et stack disponible. Les champs absents sont explicitement indiqués ; les secrets et corps SDK restent exclus.
 
 Les étapes silencieuses sont éditées, les moments nécessitant une action et la confirmation finale créent un message. La déduplication repose sur les reçus connus ; un envoi Telegram réussi dont la réponse est perdue avant l’écriture D1 peut encore être dupliqué, faute de transaction entre ces deux services.
+
+## Limite de sous-requêtes au clic Publier
+
+L’incident du 15 novembre 2026 a été confirmé dans le Workflow `u428355338-g1` : l’étape `g1-c4-publication-preflight` a échoué avec `Too many subrequests by single Worker invocation`, avant toute migration Prismic. Le message Telegram a ensuite échoué dans la même invocation. Une reprise dans une nouvelle génération disposait d’un nouveau budget.
+
+Une validation consommée atomiquement transfère désormais la publication à une nouvelle génération, immédiatement démarrée par le dispatch. La révision approuvée, les checkpoints et le journal sont conservés. Le cron peut achever le démarrage si le passage échoue après la rotation. La nouvelle génération affiche le suivi avant les lectures de catalogue. Les tests locaux vérifient ce transfert et la publication unique ; la limite réelle n’est appliquée que dans le runtime Cloudflare de production.
+
+Le motif `worker_subrequests` identifie cette limite et n’est pas retenté dans le même budget épuisé. Les diagnostics conservent leur génération d’origine. Les quotas sont documentés dans les [limites Workflows](https://developers.cloudflare.com/workflows/reference/limits/) ; multiplier les `step.do` ne garantit pas une nouvelle invocation.

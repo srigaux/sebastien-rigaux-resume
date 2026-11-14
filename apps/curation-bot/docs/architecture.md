@@ -230,3 +230,5 @@ sequenceDiagram
     W->>T: Notification finale dédupliquée
   end
 ```
+
+La validation de publication forme aussi une frontière d’exécution : après le commit atomique de l’action, le Workflow augmente la génération et déclenche immédiatement le dispatch, puis termine. La publication s’exécute dans une autre instance, avec son propre budget de sous-requêtes, sans refaire l’extraction ni la rédaction. Le verrou et le checkpoint avant écriture restent acquis par le parcours de publication habituel. La génération enregistrée dans `Diagnostic` reste celle de l’incident, même si une reprise affiche ce diagnostic plus tard.

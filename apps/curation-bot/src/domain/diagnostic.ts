@@ -2,6 +2,8 @@ import { z } from 'zod'
 
 /** Diagnostic JSON conservé avant de franchir une étape durable. */
 export const diagnosticSchema = z.object({
+  /** Génération ayant produit l’incident, distincte d’une reprise ultérieure. */
+  generation: z.number().int().nonnegative().optional(),
   /** Étape technique en échec. */
   operation: z.string(),
   /** Service associé à cette étape, lorsqu’il est connu. */

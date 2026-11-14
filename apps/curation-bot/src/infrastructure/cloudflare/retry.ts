@@ -1,5 +1,5 @@
-import type { ReasonCode } from '@/domain/error-reasons'
-import { BotError, MediaRejected } from '@/domain/errors'
+import { type ReasonCode, reasons } from '@/domain/error-reasons'
+import { BotError, MediaRejected, isSubrequestLimit } from '@/domain/errors'
 import type { Steps } from '@/features/shared/execution'
 import { captureDiagnostic } from '@/infrastructure/observability/diagnostic'
 import { errorFields, log } from '@/infrastructure/observability/index'
@@ -47,6 +47,17 @@ function parseRetryAfter(headers?: {
 
 /** Convertit une erreur externe en décision de retry ; les refus métier restent non rejouables automatiquement. */
 export function classify(error: unknown): RemoteError {
+  if (isSubrequestLimit(error)) {
+    return new RemoteError(
+      reasons.worker_subrequests,
+      false,
+      false,
+      0,
+      undefined,
+      'worker_subrequests'
+    )
+  }
+
   if (error instanceof RemoteError) {
     return error
   }

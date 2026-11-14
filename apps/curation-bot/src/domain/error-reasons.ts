@@ -1,6 +1,8 @@
 // Static, reviewed diagnostic text. Never derive log messages from provider bodies.
 /** Catalogue des motifs de diagnostic affichables sans exposer les réponses brutes des services. */
 export const reasons = {
+  worker_subrequests:
+    'Limite de sous-requêtes Cloudflare atteinte pendant cette exécution ; une nouvelle génération est nécessaire',
   write_unknown:
     'Réponse d’écriture inconnue ; rapprochement nécessaire avant reprise pour éviter un doublon',
   translation_exists:

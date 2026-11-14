@@ -1,5 +1,6 @@
 import { type Diagnostic, diagnosticSchema } from '@/domain/diagnostic'
-import { BotError } from '@/domain/errors'
+import { reasons } from '@/domain/error-reasons'
+import { BotError, isSubrequestLimit } from '@/domain/errors'
 
 import { errorFields } from './index'
 
@@ -50,16 +51,22 @@ export function captureDiagnostic(
   }
 
   const fields = errorFields(error)
+  const generation = /^g(\d+)-/.exec(operation)?.[1]
   const cause =
     error instanceof BotError
       ? redactDiagnostic(error.message)
       : 'Échec technique ; consulte le type, le statut HTTP et la pile.'
   return diagnosticSchema.parse({
     operation,
-    provider: operationProvider(operation),
+    provider: isSubrequestLimit(error)
+      ? 'Cloudflare Workers'
+      : operationProvider(operation),
+    generation: generation === undefined ? undefined : Number(generation),
     errorType: fields.errorType ?? 'UnknownError',
-    cause,
-    reasonCode: fields.reasonCode,
+    cause: isSubrequestLimit(error) ? reasons.worker_subrequests : cause,
+    reasonCode: isSubrequestLimit(error)
+      ? 'worker_subrequests'
+      : fields.reasonCode,
     httpStatus: fields.httpStatus,
     requestId: fields.providerRequestId,
     stack: fields.stack,

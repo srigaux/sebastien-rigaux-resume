@@ -158,7 +158,12 @@ export function callbacks(env: Env) {
     }
 
     await store.addAction(ctx.update.update_id, item, action.data)
-    await ctx.answerCallbackQuery({ text: '👌 C’est noté !' })
+    await ctx.answerCallbackQuery({
+      text:
+        kind === 'approve'
+          ? 'Publication validée. Je démarre les vérifications.'
+          : '👌 C’est noté !',
+    })
   })
 
   return composer
