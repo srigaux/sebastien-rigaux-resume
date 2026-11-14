@@ -30,6 +30,7 @@ export type DocumentRequest = {
 export async function digest(value: string | ArrayBuffer): Promise<string> {
   const bytes =
     typeof value === 'string' ? new TextEncoder().encode(value) : value
+
   return [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
@@ -46,12 +47,12 @@ export async function requestKey(
     const parts = []
 
     for (const [key, value] of init.body.entries()) {
-      parts.push([
-        key,
+      const requestPartFingerprint =
         typeof value === 'string'
           ? value
-          : `${value.name}:${value.type}:${await digest(await value.arrayBuffer())}`,
-      ])
+          : `${value.name}:${value.type}:${await digest(await value.arrayBuffer())}`
+
+      parts.push([key, requestPartFingerprint])
     }
 
     body = JSON.stringify(parts.sort())
@@ -78,11 +79,16 @@ export function requestActivity(
     const file =
       init.body instanceof FormData ? init.body.get('file') : undefined
     const name = file instanceof File ? file.name : ''
-    return name.includes('image')
-      ? 'prismic.image'
-      : name.includes('icon')
-        ? 'prismic.icon'
-        : 'prismic.media'
+
+    if (name.includes('image')) {
+      return 'prismic.image'
+    }
+
+    if (name.includes('icon')) {
+      return 'prismic.icon'
+    }
+
+    return 'prismic.media'
   }
 
   if (path.endsWith('/publish')) {
@@ -91,12 +97,15 @@ export function requestActivity(
 
   if (/\/documents(?:\/[^/]+)?$/.test(path) && typeof init.body === 'string') {
     const body = JSON.parse(init.body) as DocumentRequest
-    const language =
-      init.method === 'PUT'
-        ? languages.get(path.split('/').pop()!)
-        : body.lang === 'en-us'
-          ? 'en'
-          : 'fr'
+    let language
+
+    if (init.method === 'PUT') {
+      language = languages.get(path.split('/').pop()!)
+    } else if (body.lang === 'en-us') {
+      language = 'en'
+    } else {
+      language = 'fr'
+    }
 
     if (language) {
       return `prismic.${init.method === 'PUT' ? 'write' : 'create'}-${language}`
@@ -167,13 +176,7 @@ export function journaledFetch(
               res.status === 408,
               retryAfter(res.headers),
               undefined,
-              res.status === 429
-                ? 'rate_limited'
-                : res.status === 408
-                  ? 'timeout'
-                  : res.status >= 500
-                    ? 'remote_failed'
-                    : 'remote_rejected',
+              classifyReadFailure(res.status),
               res.status
             )
           }
@@ -205,11 +208,11 @@ export function journaledFetch(
             typeof init.body === 'string'
           ) {
             const created = await response.clone().json<{ id: string }>()
+            const documentRequest = JSON.parse(init.body) as DocumentRequest
+
             languages.set(
               created.id,
-              (JSON.parse(init.body) as DocumentRequest).lang === 'en-us'
-                ? 'en'
-                : 'fr'
+              documentRequest.lang === 'en-us' ? 'en' : 'fr'
             )
           }
 
@@ -274,18 +277,24 @@ export function journaledFetch(
         }
 
         if (!old) {
+          let journalRequest
+
+          if (typeof init?.body === 'string') {
+            journalRequest = JSON.parse(init.body) as unknown
+          } else {
+            const uploadedFilename =
+              init?.body instanceof FormData
+                ? (init.body.get('file') as File)?.name
+                : undefined
+
+            journalRequest = { filename: uploadedFilename }
+          }
+
           const inserted = await store.begin(
             key,
             itemId,
             `${init?.method ?? 'POST'} ${url}`,
-            typeof init?.body === 'string'
-              ? (JSON.parse(init.body) as unknown)
-              : {
-                  filename:
-                    init?.body instanceof FormData
-                      ? (init.body.get('file') as File)?.name
-                      : undefined,
-                }
+            journalRequest
           )
 
           if (!inserted.meta.changes) {
@@ -328,10 +337,13 @@ export function journaledFetch(
           (res.status === 409 && url.endsWith('/migration-release/publish'))
         ) {
           await store.completed(key, { status: res.status }, 'retryable')
-          throw new RemoteError(
+          const publicationRefusalMessage =
             res.status === 429
-              ? 'Prismic limite les écritures.'
-              : 'Prismic refuse temporairement cette publication (conflit).',
+              ? ('Prismic limite les écritures.' as const)
+              : ('Prismic refuse temporairement cette publication (conflit).' as const)
+
+          throw new RemoteError(
+            publicationRefusalMessage,
             true,
             false,
             retryAfter(res.headers),
@@ -361,4 +373,17 @@ export function journaledFetch(
       }
     )
   }
+}
+
+/** Classe le refus HTTP d’une lecture du CMS. */
+function classifyReadFailure(status: number) {
+  if (status === 429) {
+    return 'rate_limited' as const
+  } else if (status === 408) {
+    return 'timeout' as const
+  } else if (status >= 500) {
+    return 'remote_failed' as const
+  }
+
+  return 'remote_rejected' as const
 }

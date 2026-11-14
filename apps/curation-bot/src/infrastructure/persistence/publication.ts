@@ -20,6 +20,7 @@ export class PublicationRepository {
     const next = already
       ? item.state.publication
       : nextPublication(item.state.publication, { type })
+
     return this.db
       .prepare(
         "UPDATE items SET state=json_set(state,'$.publication',json(?)),status=CASE WHEN ?='CONFIRM' THEN 'done' ELSE status END WHERE id=? AND active=0 AND generation=? AND json_extract(state,'$.publication.value')=?"
@@ -175,15 +176,16 @@ export class PublicationRepository {
 
   /** Compte une lecture négative, programme le prochain contrôle et projette l’attention si le budget est épuisé. */
   async deferMissingDocuments(status: string, nextCheckAt: number, item: Item) {
+    const attentionUpdates: D1PreparedStatement[] =
+      status === 'attention' ? [this.publicationUpdate(item, 'ATTENTION')] : []
+
     await this.db.batch([
       this.db
         .prepare(
           `UPDATE publication_checks SET status=?,notified=0,attempts=attempts+1,last_error='documents_not_available',next_check_at=?,lease_until=0 WHERE item_id=? AND ${stoppedGeneration}`
         )
         .bind(status, nextCheckAt, item.id, item.id, item.generation),
-      ...(status === 'attention'
-        ? [this.publicationUpdate(item, 'ATTENTION')]
-        : []),
+      ...attentionUpdates,
     ])
   }
 
@@ -255,6 +257,9 @@ export class PublicationRepository {
     nextCheckAt: number,
     item: Item
   ) {
+    const attentionUpdates: D1PreparedStatement[] =
+      status === 'attention' ? [this.publicationUpdate(item, 'ATTENTION')] : []
+
     await this.db.batch([
       this.db
         .prepare(
@@ -269,9 +274,7 @@ export class PublicationRepository {
           item.id,
           item.generation
         ),
-      ...(status === 'attention'
-        ? [this.publicationUpdate(item, 'ATTENTION')]
-        : []),
+      ...attentionUpdates,
     ])
   }
 

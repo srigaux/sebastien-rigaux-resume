@@ -153,8 +153,11 @@ export async function advance(
     await progress('generate')
     delete s.sourceEditMessageId
     const previous = s.draft
-    let editorial =
-      s.editorial?.revision === s.revision ? s.editorial : undefined
+    let editorial = s.editorial
+
+    if (editorial?.revision !== s.revision) {
+      editorial = undefined
+    }
 
     if (!editorial) {
       const generated = await services.retry(step, `${prefix}-write-copy`, () =>

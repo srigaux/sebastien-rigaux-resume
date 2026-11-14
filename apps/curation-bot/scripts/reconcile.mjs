@@ -118,8 +118,18 @@ if (command === 'inspect' && key) {
       )
     }
 
+    let responseStatus
+
+    if (publishing) {
+      responseStatus = 202
+    } else if (creating) {
+      responseStatus = 201
+    } else {
+      responseStatus = 200
+    }
+
     response = {
-      status: publishing ? 202 : creating ? 201 : 200,
+      status: responseStatus,
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     }

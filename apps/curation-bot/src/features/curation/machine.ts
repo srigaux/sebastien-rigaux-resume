@@ -68,26 +68,28 @@ function handlers(kinds: ReadonlyArray<Action['kind']>) {
   return Object.fromEntries(
     kinds.map((kind) => [
       kind,
-      destinations.flatMap((status) =>
-        status === 'review' || status === 'source'
-          ? (['proposal', 'sources', 'formats', 'images'] as const).map(
-              (menu) => ({
-                target: `#curation.review.${menu}`,
-                guard: ({ event }: { event: Event }) =>
-                  event.decision.item.status === status &&
-                  (event.decision.item.state.reviewMenu ?? 'proposal') === menu,
-                actions: 'accept' as const,
-              })
-            )
-          : [
-              {
-                target: `#curation.${status}`,
-                guard: ({ event }: { event: Event }) =>
-                  event.decision.item.status === status,
-                actions: 'accept' as const,
-              },
-            ]
-      ),
+      destinations.flatMap((status) => {
+        if (status === 'review' || status === 'source') {
+          return (['proposal', 'sources', 'formats', 'images'] as const).map(
+            (menu) => ({
+              target: `#curation.review.${menu}`,
+              guard: ({ event }: { event: Event }) =>
+                event.decision.item.status === status &&
+                (event.decision.item.state.reviewMenu ?? 'proposal') === menu,
+              actions: 'accept' as const,
+            })
+          )
+        }
+
+        return [
+          {
+            target: `#curation.${status}`,
+            guard: ({ event }: { event: Event }) =>
+              event.decision.item.status === status,
+            actions: 'accept' as const,
+          },
+        ]
+      }),
     ])
   )
 }
@@ -170,9 +172,11 @@ export const curationMachine = setup({
 
 /** Reconstruit la valeur XState, y compris le sous-menu de relecture, à partir de la projection persistée. */
 export function curationValue(item: Item) {
-  return item.status === 'review' || item.status === 'source'
-    ? { review: item.state.reviewMenu ?? 'proposal' }
-    : item.status
+  if (item.status === 'review' || item.status === 'source') {
+    return { review: item.state.reviewMenu ?? 'proposal' }
+  }
+
+  return item.status
 }
 
 /** Évalue les règles éditoriales puis le graphe autorisé, sans mutation ni effet externe. Un refus conserve l’état d’entrée. */

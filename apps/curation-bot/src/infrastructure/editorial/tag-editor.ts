@@ -83,6 +83,10 @@ export async function resolveTags(
       matches.flatMap(({ candidates }) => candidates.map((tag) => tag.uid))
     ),
   ]
+  const existingTagSchema = allowedUids.length
+    ? z.enum(allowedUids)
+    : z.string().max(0)
+
   const result = await generateText({
     model: createOpenAI({ apiKey: env.OPENAI_API_KEY })(
       env.OPENAI_MODEL || 'gpt-6-luna'
@@ -107,10 +111,7 @@ export async function resolveTags(
               /** Motif expliquant le refus ou l’échec, sans autoriser automatiquement une reprise. */
               reason: z.string().min(1).max(240),
               /** Tag retenu parmi les candidats autorisés ; null lorsque la décision propose un nouveau tag. */
-              existingUid: (allowedUids.length
-                ? z.enum(allowedUids)
-                : z.string().max(0)
-              ).nullable(),
+              existingUid: existingTagSchema.nullable(),
               /** Proposition bilingue complète lorsque le catalogue ne couvre pas le concept. */
               newTag: tagProposalSchema.nullable(),
             })

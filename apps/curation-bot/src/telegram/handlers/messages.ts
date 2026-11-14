@@ -133,12 +133,19 @@ export function messages(env: Env) {
         store,
         receiptKey(id),
         id,
-        () =>
-          ctx.reply(
-            item
-              ? '🔖 Bien reçu ! Ton lien est dans la file, je m’en occupe après la fiche en cours.'
-              : '🔖 Bien reçu ! Je prépare ta proposition.'
-          ),
+        () => {
+          let queuedLinkNotice
+
+          if (item) {
+            queuedLinkNotice =
+              '🔖 Bien reçu ! Ton lien est dans la file, je m’en occupe après la fiche en cours.' as const
+          } else {
+            queuedLinkNotice =
+              '🔖 Bien reçu ! Je prépare ta proposition.' as const
+          }
+
+          return ctx.reply(queuedLinkNotice)
+        },
         { replaceable: !item }
       )
       const inserted = await store.enqueue(

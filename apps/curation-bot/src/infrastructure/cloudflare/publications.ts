@@ -151,13 +151,17 @@ export async function reconcilePublications(env: Env) {
               await publicationNotice(env, item, 'attention')
             }
 
+            const nextCheckFields = needsAttention
+              ? {}
+              : {
+                  nextCheckAt: new Date(nextCheckAt).toISOString(),
+                }
+
             log('publication.availability.pending', {
               itemId: item.id,
               checks,
               pendingMs: Math.max(0, Date.now() - row.created_at),
-              ...(needsAttention
-                ? {}
-                : { nextCheckAt: new Date(nextCheckAt).toISOString() }),
+              ...nextCheckFields,
             })
           } else {
             const confirmed = await new PublicationRepository(
@@ -211,17 +215,22 @@ export async function reconcilePublications(env: Env) {
           )
         }
 
-        log(
+        const failureLogEvent =
           row.status === 'confirmed'
-            ? 'publication.notification.failed'
-            : 'publication.availability.failed',
+            ? ('publication.notification.failed' as const)
+            : ('publication.availability.failed' as const)
+
+        const nextCheckFields = needsAttention
+          ? {}
+          : { nextCheckAt: new Date(nextCheckAt).toISOString() }
+
+        log(
+          failureLogEvent,
           {
             itemId: row.item_id,
             checks,
             pendingMs: Math.max(0, Date.now() - row.created_at),
-            ...(needsAttention
-              ? {}
-              : { nextCheckAt: new Date(nextCheckAt).toISOString() }),
+            ...nextCheckFields,
             ...fields,
           },
           'warn'

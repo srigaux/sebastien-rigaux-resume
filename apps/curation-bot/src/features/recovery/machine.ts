@@ -104,13 +104,15 @@ export function decideRecovery(session: Session, event: RecoveryEvent) {
 
   const [next] = transition(recoveryMachine, current, event)
   const snapshot: Session = { ...next.context, mode: next.value }
+  const commands: Array<{
+    /** Effet autorisé après confirmation humaine. */ type: 'reconcileOperation'
+  }> =
+    next.value === 'authorized' ? [{ type: 'reconcileOperation' as const }] : []
+
   return {
     accepted: true as const,
     snapshot,
-    commands:
-      next.value === 'authorized'
-        ? [{ type: 'reconcileOperation' as const }]
-        : [],
+    commands,
   }
 }
 

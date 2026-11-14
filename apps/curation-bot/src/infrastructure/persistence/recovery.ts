@@ -47,13 +47,18 @@ export class RecoveryRepository {
         new Date().toISOString()
       )
       .run()
-    const saved = retry
-      ? null
-      : JSON.stringify({
-          status: 201,
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ id: s.documentId }),
-        })
+    let saved
+
+    if (retry) {
+      saved = null
+    } else {
+      saved = JSON.stringify({
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id: s.documentId }),
+      })
+    }
+
     // CAS both the journal snapshot and stopped item generation. Duplicate/old
     // buttons cannot grant a second retry or overwrite a later workflow result.
     const appliedAt = new Date().toISOString()

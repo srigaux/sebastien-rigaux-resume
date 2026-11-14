@@ -32,18 +32,21 @@ async function measure(mode) {
       },
     }
   )
-  const documents =
-    mode === 'full'
-      ? await Promise.all(
-          [fr, en].map((id) => client.getByID(id, { lang: '*' }))
-        )
-      : (
-          await client.getByIDs([fr, en], {
-            lang: '*',
-            pageSize: 2,
-            fetch: ['curated_link.url'],
-          })
-        ).results
+  let documents
+
+  if (mode === 'full') {
+    documents = await Promise.all(
+      [fr, en].map((id) => client.getByID(id, { lang: '*' }))
+    )
+  } else {
+    documents = (
+      await client.getByIDs([fr, en], {
+        lang: '*',
+        pageSize: 2,
+        fetch: ['curated_link.url'],
+      })
+    ).results
+  }
 
   if (
     ![fr, en].every((id, i) =>

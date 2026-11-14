@@ -283,9 +283,12 @@ export class Store {
       )
       .bind(item.id, item.state.revision)
       .first<{ id: number; payload: string }>()
-    return row
-      ? { id: row.id, action: actionSchema.parse(JSON.parse(row.payload)) }
-      : undefined
+
+    if (row) {
+      return { id: row.id, action: actionSchema.parse(JSON.parse(row.payload)) }
+    }
+
+    return undefined
   }
 
   /** Lit la plus ancienne action non consommée et valide sa charge utile avant traitement. */
@@ -298,9 +301,12 @@ export class Store {
       )
       .bind(id)
       .first<{ id: number; payload: string }>()
-    return row
-      ? { id: row.id, action: actionSchema.parse(JSON.parse(row.payload)) }
-      : undefined
+
+    if (row) {
+      return { id: row.id, action: actionSchema.parse(JSON.parse(row.payload)) }
+    }
+
+    return undefined
   }
 
   /** Marque une action traitée ; utiliser commitAction lorsque le contexte change dans la même décision. */

@@ -12,12 +12,14 @@ export type MessagePayload = {
 export type MessagePart = string | MessagePayload | F
 /** Copie texte et entités dans un objet JSON simple ; aucune instance FormattedString ne traverse la frontière durable. */
 export function message(value: MessagePart): MessagePayload {
-  return typeof value === 'string'
-    ? { text: value, entities: [] }
-    : {
-        text: value.text,
-        entities: value.entities.map((entity) => ({ ...entity })),
-      }
+  if (typeof value === 'string') {
+    return { text: value, entities: [] }
+  }
+
+  return {
+    text: value.text,
+    entities: value.entities.map((entity) => ({ ...entity })),
+  }
 }
 
 /** Assemble les fragments et recalcule leurs offsets d’entités avec le séparateur demandé. */
@@ -66,9 +68,12 @@ export function chunks(value: MessagePart, limit = 3500): MessagePayload[] {
     const entities = payload.entities.flatMap((entity) => {
       const from = Math.max(start, entity.offset)
       const to = Math.min(end, entity.offset + entity.length)
-      return to > from
-        ? [{ ...entity, offset: from - start, length: to - from }]
-        : []
+
+      if (to > from) {
+        return [{ ...entity, offset: from - start, length: to - from }]
+      }
+
+      return []
     })
     result.push({ text: payload.text.slice(start, end), entities })
     start = end

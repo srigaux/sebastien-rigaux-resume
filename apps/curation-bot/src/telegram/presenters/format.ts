@@ -37,21 +37,28 @@ export function analysisText(
     'Recherche et résolution des tags',
   ]
   const current = analysisStages.indexOf(stage)
+  const analysisHeading = formatAnalysisHeading(paused, cancelled)
+
+  const pausedNotice: string[] = paused
+    ? ['', 'Le détail du blocage est envoyé dans un nouveau message.']
+    : []
+
   return [
-    cancelled
-      ? '🗑 Analyse annulée'
-      : paused
-        ? '⏸ Analyse en pause'
-        : '🔎 Je prépare ta sélection…',
+    analysisHeading,
     item.state.url,
     '',
-    ...labels.map(
-      (label, index) =>
-        `${index < current ? (index === 4 && item.state.media?.failures.length ? '⚠️' : '✅') : index === current ? (paused ? '⚠️' : cancelled ? '▫️' : '⏳') : '▫️'} ${label}`
-    ),
-    ...(paused
-      ? ['', 'Le détail du blocage est envoyé dans un nouveau message.']
-      : []),
+    ...labels.map((label, index) => {
+      const analysisStepIcon = formatAnalysisStepIcon(
+        index,
+        current,
+        Boolean(item.state.media?.failures.length),
+        paused,
+        cancelled
+      )
+
+      return `${analysisStepIcon} ${label}`
+    }),
+    ...pausedNotice,
   ].join('\n')
 }
 
@@ -99,12 +106,18 @@ function telegramInline(value: string): MessagePayload {
         token.type === 'softbreak' || token.type === 'hardbreak'
           ? ' '
           : token.content
-      const entities = text
-        ? stack.map(
-            (style) =>
-              ({ ...style, offset: 0, length: text.length }) as MessageEntity
-          )
-        : []
+
+      let entities: MessageEntity[]
+
+      if (text) {
+        entities = stack.map(
+          (style) =>
+            ({ ...style, offset: 0, length: text.length }) as MessageEntity
+        )
+      } else {
+        entities = []
+      }
+
       parts.push({ text, entities })
     }
   }
@@ -131,18 +144,22 @@ export function proposalMessage(item: Item, cats: Catalog): MessagePayload {
       ? 'Aucune'
       : (cats.sources.find((entry) => entry.uid === s.sourceUid)?.name ??
         s.sourceUid)
+
   const topics = draft.topics.map((uid) =>
     (cats.topics.find((entry) => entry.uid === uid)?.name ?? uid).slice(0, 160)
   )
+  const revisionNotice = formatRevisionNotice(s.revision, s.revisionNote)
+
+  const creditLine: F[] = draft.credit?.trim()
+    ? [fmt`✍️ Crédit : ${F.b(draft.credit.trim())}`]
+    : []
+
+  const missingMediaNotice = s.media?.failures.length
+    ? ['', '⚠️ Un média est indisponible. Réessayez ou confirmez son omission.']
+    : []
+
   return join([
-    ...(s.revision > 1
-      ? [
-          F.i(
-            `Version ${s.revision} — ${s.revisionNote ?? 'Proposition prête à relire.'}`
-          ),
-          '',
-        ]
-      : []),
+    ...revisionNotice,
     fmt`🇫🇷 ${F.b(draft.fr.title)}`,
     F.blockquote(formatted(telegramMarkdown(draft.fr.summary))),
     '',
@@ -156,15 +173,8 @@ export function proposalMessage(item: Item, cats: Catalog): MessagePayload {
         fmt`${F.b(`➕ ${tag.fr.name} / ${tag.en.name}`)} — ${tag.category}`
     ),
     fmt`🔎 Source : ${F.b(source.slice(0, 200))}`,
-    ...(draft.credit?.trim()
-      ? [fmt`✍️ Crédit : ${F.b(draft.credit.trim())}`]
-      : []),
-    ...(s.media?.failures.length
-      ? [
-          '',
-          '⚠️ Un média est indisponible. Réessayez ou confirmez son omission.',
-        ]
-      : []),
+    ...creditLine,
+    ...missingMediaNotice,
   ])
 }
 
@@ -197,9 +207,11 @@ export function duplicateMessage(item: Item): MessagePayload {
       return `• ${match}`
     }
 
-    return match.url && /^https:\/\//i.test(match.url)
-      ? fmt`• ${F.a(match.title, match.url)}`
-      : `• ${match.title}`
+    if (match.url && /^https:\/\//i.test(match.url)) {
+      return fmt`• ${F.a(match.title, match.url)}`
+    }
+
+    return `• ${match.title}`
   })
   return join(
     [
@@ -230,16 +242,11 @@ export function publicationChecklist(
   detail?: string
 ) {
   const activeStage = stage === 'paused' ? previousStage : stage
-  const current =
-    activeStage === 'write-fr' || activeStage === 'write-en'
-      ? 'content'
-      : activeStage === 'check'
-        ? 'publish'
-        : activeStage === 'media'
-          ? item.state.media?.image
-            ? 'image'
-            : 'icon'
-          : activeStage
+  const current = publicationChecklistStep(
+    activeStage,
+    Boolean(item.state.media?.image)
+  )
+
   const currentIndex = publicationRows.findIndex(([key]) => key === current)
   const done = new Set(previousDone)
 
@@ -262,16 +269,18 @@ export function publicationChecklist(
         (key !== 'image' || item.state.media?.image) &&
         (key !== 'icon' || item.state.media?.icon)
     )
-    .map(
-      ([key, label]) =>
-        `${done.has(key) ? '✅' : key === current ? (stage === 'paused' ? '⚠️' : '⏳') : '▫️'} ${label}`
-    )
-  const footer =
-    stage === 'paused'
-      ? 'Le détail du blocage est envoyé dans un nouveau message ci-dessous.'
-      : activeStage === 'verify'
-        ? 'Prismic finalise la mise en ligne…'
-        : undefined
+    .map(([key, label]) => {
+      const publicationStepIcon = formatPublicationStepIcon(
+        key,
+        current,
+        stage,
+        done
+      )
+
+      return `${publicationStepIcon} ${label}`
+    })
+  const footer = publicationFooter(stage, activeStage)
+
   return {
     text: [
       stage === 'paused'
@@ -285,4 +294,113 @@ export function publicationChecklist(
     done: [...done],
     stage: activeStage,
   }
+}
+
+/** Choisit le titre selon la priorité annulation, pause, préparation. */
+function formatAnalysisHeading(paused: boolean, cancelled: boolean) {
+  if (cancelled) {
+    return '🗑 Analyse annulée'
+  } else if (paused) {
+    return '⏸ Analyse en pause'
+  }
+
+  return '🔎 Je prépare ta sélection…'
+}
+
+/** Indique le résultat ou la progression d’une étape d’analyse. */
+function formatAnalysisStepIcon(
+  stepIndex: number,
+  currentIndex: number,
+  hasMediaFailures: boolean,
+  paused: boolean,
+  cancelled: boolean
+) {
+  if (stepIndex < currentIndex) {
+    if (analysisStages[stepIndex] === 'media' && hasMediaFailures) {
+      return '⚠️'
+    }
+
+    return '✅'
+  } else if (stepIndex === currentIndex) {
+    if (paused) {
+      return '⚠️'
+    } else if (cancelled) {
+      return '▫️'
+    }
+
+    return '⏳'
+  }
+
+  return '▫️'
+}
+
+/** Regroupe les étapes techniques dans les lignes du suivi de publication. */
+function publicationChecklistStep(
+  activeStage: PublicationStage | undefined,
+  hasImage: boolean
+) {
+  if (activeStage === 'write-fr' || activeStage === 'write-en') {
+    return 'content'
+  } else if (activeStage === 'check') {
+    return 'publish'
+  } else if (activeStage === 'media') {
+    if (hasImage) {
+      return 'image'
+    }
+
+    return 'icon'
+  }
+
+  return activeStage
+}
+
+/** Distingue les étapes acquises, actives, en pause et à venir. */
+function formatPublicationStepIcon(
+  step: string,
+  currentStep: string | undefined,
+  stage: PublicationStage,
+  completedSteps: ReadonlySet<string>
+) {
+  if (completedSteps.has(step)) {
+    return '✅'
+  } else if (step === currentStep) {
+    if (stage === 'paused') {
+      return '⚠️'
+    }
+
+    return '⏳'
+  }
+
+  return '▫️'
+}
+
+/** Explique une pause ou l’attente de visibilité dans Prismic. */
+function publicationFooter(
+  stage: PublicationStage,
+  activeStage: PublicationStage | undefined
+) {
+  if (stage === 'paused') {
+    return 'Le détail du blocage est envoyé dans un nouveau message ci-dessous.'
+  } else if (activeStage === 'verify') {
+    return 'Prismic finalise la mise en ligne…'
+  }
+
+  return undefined
+}
+
+/** Compose la note de révision uniquement après la première proposition. */
+function formatRevisionNotice(
+  revision: number,
+  revisionNote: string | undefined
+) {
+  if (revision > 1) {
+    return [
+      F.i(
+        `Version ${revision} — ${revisionNote ?? 'Proposition prête à relire.'}`
+      ),
+      '',
+    ]
+  }
+
+  return []
 }

@@ -29,7 +29,9 @@ export const reasons = {
 export type ReasonCode = keyof typeof reasons
 /** Ne conserve qu’un motif présent dans le catalogue, pour écarter les valeurs externes arbitraires. */
 export function reasonCode(value: unknown): ReasonCode | undefined {
-  return typeof value === 'string' && Object.hasOwn(reasons, value)
-    ? (value as ReasonCode)
-    : undefined
+  if (typeof value === 'string' && Object.hasOwn(reasons, value)) {
+    return value as ReasonCode
+  }
+
+  return undefined
 }

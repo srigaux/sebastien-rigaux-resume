@@ -103,12 +103,7 @@ export function decidePublication(
   if (!current.can(event)) {
     return {
       accepted: false as const,
-      reason:
-        snapshot.value === 'confirmed'
-          ? ('terminal' as const)
-          : snapshot.request === 'unknown' && event.type === 'START'
-            ? ('uncertainWrite' as const)
-            : ('invalidTransition' as const),
+      reason: publicationRejectionReason(snapshot, event),
     }
   }
 
@@ -179,4 +174,18 @@ export function setPublication(
   type: PublicationEvent['type']
 ) {
   state.publication = nextPublication(state.publication, { type })
+}
+
+/** Explique le refus d’une transition sans modifier son instantané. */
+function publicationRejectionReason(
+  snapshot: PublicationSnapshot,
+  event: PublicationEvent
+) {
+  if (snapshot.value === 'confirmed') {
+    return 'terminal' as const
+  } else if (snapshot.request === 'unknown' && event.type === 'START') {
+    return 'uncertainWrite' as const
+  }
+
+  return 'invalidTransition' as const
 }

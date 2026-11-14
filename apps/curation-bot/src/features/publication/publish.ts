@@ -204,10 +204,12 @@ export async function publishSelection(
       item,
       publicationAccepted(s) ? 'accepted' : 'unknown'
     )
+    const publicationLogEvent = publicationAccepted(s)
+      ? ('publication.request.accepted' as const)
+      : ('publication.request.unknown' as const)
+
     services.log(
-      publicationAccepted(s)
-        ? 'publication.request.accepted'
-        : 'publication.request.unknown',
+      publicationLogEvent,
       {
         itemId: item.id,
         provider: 'prismic',

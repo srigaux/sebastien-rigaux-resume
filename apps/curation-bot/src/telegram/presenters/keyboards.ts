@@ -52,11 +52,16 @@ export function keyboard(item: Item, cats: Catalog): InlineKeyboard {
     const source = cats.sources.find(
       (entry) => entry.uid === item.state.sourceUid
     )
-    const sourceLabel = source
-      ? `${sourceEmojis[source.uid] ?? '📰'} ${source.name}`
-      : item.state.sourceUid
-        ? `🔎 ${item.state.sourceUid}`
-        : '🔎 Choisir la source'
+    let sourceLabel
+
+    if (source) {
+      sourceLabel = `${sourceEmojis[source.uid] ?? '📰'} ${source.name}`
+    } else if (item.state.sourceUid) {
+      sourceLabel = `🔎 ${item.state.sourceUid}`
+    } else {
+      sourceLabel = '🔎 Choisir la source'
+    }
+
     kb.text(sourceLabel, button(item, 'sources'))
     kb.text(
       formatLabels[item.state.draft?.format ?? 'Other'],
@@ -129,10 +134,12 @@ export function sourceKeyboard(item: Item, cats: Catalog): InlineKeyboard {
     ).row()
   }
 
-  return kb.text(
-    `${item.state.sourceUid === null || item.state.sourceUid === undefined ? '✓ ' : ''}Aucun`,
-    button(item, 'source', 'none')
-  )
+  const noSourceCheckmark =
+    item.state.sourceUid === null || item.state.sourceUid === undefined
+      ? ('✓ ' as const)
+      : ('' as const)
+
+  return kb.text(`${noSourceCheckmark}Aucun`, button(item, 'source', 'none'))
 }
 
 /** Présente les formats classés et leurs scores sans assimiler une suggestion du modèle à une validation humaine. */
@@ -149,8 +156,14 @@ export function formatKeyboard(item: Item): InlineKeyboard {
   const kb = new InlineKeyboard()
 
   for (const format of [...ordered, 'Other' as const]) {
+    let selectionMark = ''
+
+    if (item.state.draft?.format === format) {
+      selectionMark = '✓ '
+    }
+
     kb.text(
-      `${item.state.draft?.format === format ? '✓ ' : ''}${formatLabels[format]}`,
+      `${selectionMark}${formatLabels[format]}`,
       button(item, 'format', format)
     ).row()
   }

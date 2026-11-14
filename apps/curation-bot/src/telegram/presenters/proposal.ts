@@ -24,10 +24,11 @@ export async function sendProposal(
   content?: MessagePart,
   markup?: InlineKeyboard
 ) {
-  for (const [index, tag] of (content
-    ? []
-    : (item.state.draft?.newTags ?? [])
-  ).entries()) {
+  const tagProposals: NonNullable<
+    NonNullable<Item['state']['draft']>['newTags']
+  > = content ? [] : (item.state.draft?.newTags ?? [])
+
+  for (const [index, tag] of tagProposals.entries()) {
     const detailKey = `tag-detail:${item.id}:${item.state.revision}:${index}`
     await ensureReceipt(store, detailKey, item.id, () =>
       api.sendMessage(item.chat_id, tagProposalText(tag), {
@@ -49,15 +50,18 @@ export async function sendProposal(
 
   for (const [index, part] of parts.entries()) {
     const key = index === 0 ? baseKey : `${baseKey}:part:${index}`
+    const chunkKeyboard =
+      index === parts.length - 1
+        ? (markup ?? keyboard(item, cats))
+        : new InlineKeyboard()
+
     last = await deliverProposalChunk(
       item,
       api,
       store,
       part,
       key,
-      index === parts.length - 1
-        ? (markup ?? keyboard(item, cats))
-        : new InlineKeyboard(),
+      chunkKeyboard,
       parts.length === 1
     )
 

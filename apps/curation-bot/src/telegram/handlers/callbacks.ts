@@ -79,11 +79,13 @@ export function callbacks(env: Env) {
         )
 
         if (resumed) {
+          const resumeNotice =
+            resumed === 'queued'
+              ? ('🔄 Reprise enregistrée.' as const)
+              : ('⚠️ Une écriture Prismic doit être réconciliée avant reprise.' as const)
+
           await ctx.answerCallbackQuery({
-            text:
-              resumed === 'queued'
-                ? '🔄 Reprise enregistrée.'
-                : '⚠️ Une écriture Prismic doit être réconciliée avant reprise.',
+            text: resumeNotice,
             show_alert: resumed === 'blocked',
           })
 

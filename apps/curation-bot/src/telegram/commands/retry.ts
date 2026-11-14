@@ -1,5 +1,6 @@
 import { type Context } from 'grammy'
 
+import type { Item } from '@/domain/model'
 import { type Env } from '@/infrastructure/cloudflare/env'
 import { beginRecovery } from '@/infrastructure/cloudflare/recovery'
 import { SelectionsRepository } from '@/infrastructure/persistence/selections'
@@ -58,11 +59,12 @@ export async function retryCommand(env: Env, ctx: Context) {
     )
 
     if (check) {
-      await ctx.reply(
+      const verificationNotice = formatVerificationNotice(
+        check.id,
         check.scheduled
-          ? `🔎 Je relance une vérification limitée pour ${check.id}. Si les versions FR/EN sont en ligne, je libérerai automatiquement la file. Aucun brouillon n’est recréé et aucune demande de publication n’est renvoyée.`
-          : `🔎 Une vérification de ${check.id} est déjà en cours.`
       )
+
+      await ctx.reply(verificationNotice)
       return
     }
 
@@ -85,13 +87,9 @@ export async function retryCommand(env: Env, ctx: Context) {
         return
       }
 
-      await ctx.reply(
-        resumed === 'queued'
-          ? `🔄 La reprise de ${requestedId} est enregistrée. Elle réutilisera les écritures déjà confirmées.`
-          : resumed === 'blocked'
-            ? `⚠️ ${requestedId} contient une écriture Prismic sans réponse certaine. Elle doit être réconciliée avant reprise. Les autres liens peuvent continuer à être préparés.`
-            : `Aucune publication à reprendre pour ${requestedId}.`
-      )
+      const resumeNotice = formatResumeNotice(requestedId, resumed)
+
+      await ctx.reply(resumeNotice)
       return
     }
   }
@@ -109,10 +107,40 @@ export async function retryCommand(env: Env, ctx: Context) {
     }
   } else {
     const blocker = await store.publicationBlocker(env.TELEGRAM_CHAT_ID)
-    await ctx.reply(
-      blocker
-        ? `🔒 La publication de ${blocker.id} est bloquée après le début de sa migration Prismic. Je ne peux pas l’annuler sans vérifier ses écritures.\n${blocker.state.error ?? 'Vérifie son état dans Prismic.'}\n\nLes autres liens sont conservés. Pour retirer un lien validé en attente, utilise /cancel suivi de son identifiant (/queue).`
-        : '☕ Rien en cours pour le moment. Envoie-moi un lien pour commencer !'
-    )
+    const blockedQueueNotice = formatBlockedQueueNotice(blocker)
+
+    await ctx.reply(blockedQueueNotice)
   }
+}
+
+/** Distingue une vérification réarmée d’un contrôle déjà en cours. */
+function formatVerificationNotice(id: string, scheduled: boolean) {
+  if (scheduled) {
+    return `🔎 Je relance une vérification limitée pour ${id}. Si les versions FR/EN sont en ligne, je libérerai automatiquement la file. Aucun brouillon n’est recréé et aucune demande de publication n’est renvoyée.`
+  }
+
+  return `🔎 Une vérification de ${id} est déjà en cours.`
+}
+
+/** Explique le résultat de la demande de reprise sans promettre de nouvelle écriture. */
+function formatResumeNotice(
+  requestedId: string,
+  resumed: 'queued' | 'blocked' | undefined
+) {
+  if (resumed === 'queued') {
+    return `🔄 La reprise de ${requestedId} est enregistrée. Elle réutilisera les écritures déjà confirmées.`
+  } else if (resumed === 'blocked') {
+    return `⚠️ ${requestedId} contient une écriture Prismic sans réponse certaine. Elle doit être réconciliée avant reprise. Les autres liens peuvent continuer à être préparés.`
+  }
+
+  return `Aucune publication à reprendre pour ${requestedId}.`
+}
+
+/** Explique le verrou qui interdit une annulation directe. */
+function formatBlockedQueueNotice(blocker: Item | undefined) {
+  if (blocker) {
+    return `🔒 La publication de ${blocker.id} est bloquée après le début de sa migration Prismic. Je ne peux pas l’annuler sans vérifier ses écritures.\n${blocker.state.error ?? 'Vérifie son état dans Prismic.'}\n\nLes autres liens sont conservés. Pour retirer un lien validé en attente, utilise /cancel suivi de son identifiant (/queue).`
+  }
+
+  return '☕ Rien en cours pour le moment. Envoie-moi un lien pour commencer !'
 }

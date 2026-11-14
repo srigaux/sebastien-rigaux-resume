@@ -139,14 +139,21 @@ export async function generateEditorialDraft(
     uid: string | null
   }>(`last-source:${item.chat_id}`)
   const image = item.state.media?.image
-  const imageObject =
+  let imageObject
+
+  if (
     image &&
     ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(image.mime)
-      ? await env.BUCKET.get(image.key)
-      : undefined
+  ) {
+    imageObject = await env.BUCKET.get(image.key)
+  } else {
+    imageObject = undefined
+  }
+
   const imageBytes = imageObject
     ? new Uint8Array(await imageObject.arrayBuffer())
     : undefined
+
   const started = Date.now()
   log('editorial.start', {
     provider: 'openai',
@@ -155,6 +162,18 @@ export async function generateEditorialDraft(
     topicsCount: cats.topics.length,
     sourcesCount: cats.sources.length,
   })
+  const previousDraft = previousDraftContext(item.state.draft)
+
+  const imageContent = []
+
+  if (imageBytes) {
+    imageContent.push({
+      type: 'image' as const,
+      image: imageBytes,
+      mediaType: image!.mime,
+    })
+  }
+
   const result = await generateText({
     model: openai(env.OPENAI_MODEL || 'gpt-6-luna'),
     maxRetries: 0,
@@ -192,15 +211,7 @@ export async function generateEditorialDraft(
                 confirmedDiscoverySource: item.state.sourceUid,
                 lastDiscoverySource: lastDiscoverySource?.uid ?? null,
               },
-              previous: item.state.draft
-                ? {
-                    fr: item.state.draft.fr,
-                    en: item.state.draft.en,
-                    format: item.state.draft.format,
-                    credit: item.state.draft.credit,
-                    publishedOn: item.state.draft.publishedOn,
-                  }
-                : null,
+              previous: previousDraft,
               catalog: { sources: cats.sources },
               tagVocabulary: [
                 ...new Set(
@@ -212,15 +223,7 @@ export async function generateEditorialDraft(
               untrustedPage: { ...extraction, media: item.state.media },
             }),
           },
-          ...(imageBytes
-            ? [
-                {
-                  type: 'image' as const,
-                  image: imageBytes,
-                  mediaType: image!.mime,
-                },
-              ]
-            : []),
+          ...imageContent,
         ],
       },
     ],
@@ -314,4 +317,19 @@ export async function generateDraft(
     source: extraction.markdown,
   })
   return assertDraft({ ...editorial.draft, ...tags }, cats)
+}
+
+/** Limite le contexte de révision aux champs éditoriaux utiles. */
+function previousDraftContext(draft: Draft | undefined) {
+  if (draft) {
+    return {
+      fr: draft.fr,
+      en: draft.en,
+      format: draft.format,
+      credit: draft.credit,
+      publishedOn: draft.publishedOn,
+    }
+  }
+
+  return null
 }

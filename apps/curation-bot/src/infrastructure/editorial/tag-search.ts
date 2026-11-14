@@ -121,11 +121,13 @@ export async function searchTagCandidates(
           JSON.stringify(value)
       )
     )
-    const removals = snapshot.hits.flatMap((hit) =>
-      typeof hit.objectID === 'string' && !ids.has(hit.objectID)
-        ? [{ action: 'deleteObject', body: { objectID: hit.objectID } }]
-        : []
-    )
+    const removals = snapshot.hits.flatMap((hit) => {
+      if (typeof hit.objectID === 'string' && !ids.has(hit.objectID)) {
+        return [{ action: 'deleteObject', body: { objectID: hit.objectID } }]
+      }
+
+      return []
+    })
 
     // Avoid submitting a no-op task: only changed records require indexation.
     if (changes.length || removals.length) {
@@ -221,13 +223,15 @@ export async function searchTagCandidates(
         terms.includes(normalizeTagName(name))
       )
     )
-    const hits = result.results.flatMap((resultSet, i) =>
-      queries[i].conceptIndex === conceptIndex
-        ? resultSet.hits.flatMap((hit) =>
-            active.filter((tag) => tag.id === hit.objectID)
-          )
-        : []
-    )
+    const hits = result.results.flatMap((resultSet, i) => {
+      if (queries[i].conceptIndex === conceptIndex) {
+        return resultSet.hits.flatMap((hit) =>
+          active.filter((tag) => tag.id === hit.objectID)
+        )
+      }
+
+      return []
+    })
     return {
       concept,
       candidates: [

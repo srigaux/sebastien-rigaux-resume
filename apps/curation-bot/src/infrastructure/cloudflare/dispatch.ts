@@ -26,13 +26,18 @@ export async function dispatchQueue(env: Env) {
     instance = await env.CURATION.get(id)
     await instance.status()
   } catch {
+    const queueWaitFields =
+      item.generation === 0
+        ? {
+            queueWaitMs: Math.max(0, Date.now() - Date.parse(item.created_at)),
+          }
+        : {}
+
     log('workflow.create', {
       itemId: item.id,
       workflowId: id,
       generation: item.generation,
-      ...(item.generation === 0
-        ? { queueWaitMs: Math.max(0, Date.now() - Date.parse(item.created_at)) }
-        : {}),
+      ...queueWaitFields,
     })
 
     try {

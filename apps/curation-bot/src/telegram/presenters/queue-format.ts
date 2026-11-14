@@ -11,9 +11,17 @@ export type { QueueRow } from '@/domain/projections'
 
 function label(row: QueueRow): [string, string] {
   if (row.status === 'publication_pending') {
-    return row.publication_check_status === 'attention'
-      ? ['⚠️ À résoudre', `Action disponible dans le bot · /retry ${row.id}`]
-      : ['🚀 Mise en ligne', 'Vérification des versions française et anglaise']
+    if (row.publication_check_status === 'attention') {
+      return [
+        '⚠️ À résoudre',
+        `Action disponible dans le bot · /retry ${row.id}`,
+      ]
+    }
+
+    return [
+      '🚀 Mise en ligne',
+      'Vérification des versions française et anglaise',
+    ]
   }
 
   if (row.status === 'error') {
@@ -21,12 +29,11 @@ function label(row: QueueRow): [string, string] {
   }
 
   if (row.status === 'waiting_publish_slot') {
-    return [
-      '✅ Validés, prêts à publier',
-      row.blocked
-        ? 'Publication après résolution du blocage Prismic'
-        : 'Publication automatique dès que Prismic est disponible',
-    ]
+    const publicationAvailabilityLabel = row.blocked
+      ? ('Publication après résolution du blocage Prismic' as const)
+      : ('Publication automatique dès que Prismic est disponible' as const)
+
+    return ['✅ Validés, prêts à publier', publicationAvailabilityLabel]
   }
 
   if (row.status === 'review') {
@@ -49,9 +56,11 @@ function label(row: QueueRow): [string, string] {
     return ['🚀 Mise en ligne', 'Envoi des versions française et anglaise']
   }
 
-  return row.active
-    ? ['✍️ En préparation', 'Je prépare la proposition']
-    : ['📥 À préparer', 'Dans l’ordre de réception']
+  if (row.active) {
+    return ['✍️ En préparation', 'Je prépare la proposition']
+  }
+
+  return ['📥 À préparer', 'Dans l’ordre de réception']
 }
 
 function title(row: QueueRow) {
@@ -80,11 +89,13 @@ function title(row: QueueRow) {
 /** Compose le texte, les entités et les métadonnées de pagination d’une page de file. */
 export function queueMessage(rows: QueueRow[], page: number) {
   if (!rows.length) {
+    const emptyQueueNotice =
+      page === 1
+        ? ('📭 Ta file est vide.\nEnvoie-moi un lien pour préparer une nouvelle sélection.' as const)
+        : ('Cette page est vide. Reviens à /queue pour voir les liens en attente.' as const)
+
     return {
-      text:
-        page === 1
-          ? '📭 Ta file est vide.\nEnvoie-moi un lien pour préparer une nouvelle sélection.'
-          : 'Cette page est vide. Reviens à /queue pour voir les liens en attente.',
+      text: emptyQueueNotice,
       entities: [],
       pages: 1,
     }
@@ -101,6 +112,17 @@ export function queueMessage(rows: QueueRow[], page: number) {
   }
 
   const pages = Math.ceil(total / QUEUE_PAGE_SIZE)
+  const blockedQueueNotice = rows[0].blocked
+    ? [
+        '💡 Une publication attend une décision dans le bot. Tu peux continuer à préparer et valider les autres liens ; leur publication attendra la résolution du blocage.',
+      ]
+    : []
+
+  const paginationNotice: string[] =
+    pages > 1
+      ? [`Page ${page}/${pages} · /queue ${page < pages ? page + 1 : 1}`]
+      : []
+
   const payload = join(
     [
       F.b(`📚 Ta file · ${total} lien${total > 1 ? 's' : ''}`),
@@ -110,15 +132,9 @@ export function queueMessage(rows: QueueRow[], page: number) {
         ),
         '\n\n────────────\n\n'
       ),
-      ...(rows[0].blocked
-        ? [
-            '💡 Une publication attend une décision dans le bot. Tu peux continuer à préparer et valider les autres liens ; leur publication attendra la résolution du blocage.',
-          ]
-        : []),
+      ...blockedQueueNotice,
       'Pour valider ou corriger, utilise la dernière proposition.\nPour retirer un lien validé en attente : /cancel suivi de son identifiant.',
-      ...(pages > 1
-        ? [`Page ${page}/${pages} · /queue ${page < pages ? page + 1 : 1}`]
-        : []),
+      ...paginationNotice,
     ],
     '\n\n'
   )

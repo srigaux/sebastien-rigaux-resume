@@ -37,13 +37,22 @@ export async function applyAction(
           stepConfig,
           () => loadExtraction(env, current)
         )
+        let selectedExtraction
+
+        if (current.state.imageChoice) {
+          selectedExtraction = {
+            ...extraction,
+            imageUrls: [current.state.imageChoice],
+          }
+        } else {
+          selectedExtraction = extraction
+        }
+
         return collectMedia(
           env,
           typingSteps(env, item.chat_id, step),
           `${item.id}/${prefix}-retry-media`,
-          current.state.imageChoice
-            ? { ...extraction, imageUrls: [current.state.imageChoice] }
-            : extraction,
+          selectedExtraction,
           current.state.media
         )
       },

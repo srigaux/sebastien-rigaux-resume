@@ -11,6 +11,10 @@ export default defineConfig([
   typeChecked(['{src,test}/**/*.ts', 'vitest.config.ts'], import.meta.dirname),
   { files: ['src/**/*.ts'], languageOptions: { globals: globals.worker } },
   {
+    files: ['src/**/*.ts', 'scripts/**/*.mjs'],
+    rules: { 'no-nested-ternary': 'error' },
+  },
+  {
     files: ['test/**/*.ts'],
     extends: [vitest.configs.recommended],
     rules: {

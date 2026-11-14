@@ -99,6 +99,7 @@ export async function handlePrismicWebhook(
   const deletions = object(payload.releases)
     ? payload.releases.deletion
     : undefined
+
   const releaseDeleted = Array.isArray(deletions) && deletions.some(object)
 
   if (
@@ -169,33 +170,38 @@ export async function handlePrismicWebhook(
   }
 
   try {
-    const response = await fetch(
-      documentsChanged
-        ? dispatchUrl
-        : dispatchUrl.replace('deploy.yml', 'check-website-updates.yml'),
-      {
-        method: 'POST',
-        headers: {
-          Accept: 'application/vnd.github+json',
-          Authorization: `Bearer ${env.GITHUB_ACTIONS_TOKEN}`,
-          'Content-Type': 'application/json',
-          'User-Agent': 'sebastien-rigaux-curation-bot',
-          'X-GitHub-Api-Version': '2026-03-10',
+    const workflowDispatchUrl = documentsChanged
+      ? dispatchUrl
+      : dispatchUrl.replace('deploy.yml', 'check-website-updates.yml')
+
+    let workflowDispatchBody
+
+    if (documentsChanged) {
+      workflowDispatchBody = {
+        inputs: {
+          run_title: `🚀 Prismic publication · ${new Date().toISOString()}`,
         },
-        body: JSON.stringify({
-          ref: 'master',
-          ...(documentsChanged
-            ? {
-                inputs: {
-                  run_title: `🚀 Prismic publication · ${new Date().toISOString()}`,
-                },
-              }
-            : {}),
-        }),
-        signal: AbortSignal.timeout(10_000),
-        redirect: 'manual',
       }
-    )
+    } else {
+      workflowDispatchBody = {}
+    }
+
+    const response = await fetch(workflowDispatchUrl, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/vnd.github+json',
+        Authorization: `Bearer ${env.GITHUB_ACTIONS_TOKEN}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'sebastien-rigaux-curation-bot',
+        'X-GitHub-Api-Version': '2026-03-10',
+      },
+      body: JSON.stringify({
+        ref: 'master',
+        ...workflowDispatchBody,
+      }),
+      signal: AbortSignal.timeout(10_000),
+      redirect: 'manual',
+    })
 
     if (!response.ok) {
       log(

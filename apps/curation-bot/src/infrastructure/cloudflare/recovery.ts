@@ -56,18 +56,22 @@ export function recoveryServices(
           lang: '*',
           ...(type === 'curated_link' ? { fetch: ['curated_link.url'] } : {}),
         })
-      ).map((doc) => ({
-        id: doc.id,
-        uid: doc.uid,
-        lang: doc.lang,
-        translations: (doc.alternate_languages ?? []).map(
-          (translation) => translation.id
-        ),
-        url:
+      ).map((doc) => {
+        const documentUrl =
           'url' in doc.data && 'url' in doc.data.url
             ? doc.data.url.url
-            : undefined,
-      })),
+            : undefined
+
+        return {
+          id: doc.id,
+          uid: doc.uid,
+          lang: doc.lang,
+          translations: (doc.alternate_languages ?? []).map(
+            (translation) => translation.id
+          ),
+          url: documentUrl,
+        }
+      }),
     verifyPublication: (item) => verifyPublication(env, item),
     send: (text) => api.sendMessage(env.TELEGRAM_CHAT_ID, text),
     edit: async (id, text, buttons) => {

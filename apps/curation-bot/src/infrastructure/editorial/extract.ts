@@ -47,6 +47,7 @@ export function extractResult(raw: unknown): Extraction {
   if (md.success !== true || typeof md.data !== 'string' || !md.data.trim()) {
     const code =
       typeof md.error_code === 'string' ? md.error_code : 'EMPTY_MARKDOWN'
+
     throw new RemoteError(
       `Extraction impossible (${code}).`,
       ['REQUEST_TIMEOUT', 'INTERNAL_ERROR', 'WEBSITE_ACCESS_ERROR'].includes(
@@ -110,17 +111,34 @@ export function extractResult(raw: unknown): Extraction {
 
   const jsonAuthor = structuredAuthor(metadata.jsonLd)
   const authorValues = metadata.author ?? metadata.authors ?? jsonAuthor
-  const author =
-    typeof authorValues === 'string'
-      ? authorValues.trim()
-      : Array.isArray(authorValues)
-        ? authorValues
-            .map((a) => (typeof a === 'string' ? a : record(a).name))
-            .filter((a) => typeof a === 'string')
-            .join(', ')
-        : record(authorValues).name
+  let author
+
+  if (typeof authorValues === 'string') {
+    author = authorValues.trim()
+  } else if (Array.isArray(authorValues)) {
+    author = authorValues
+      .map((a) => (typeof a === 'string' ? a : record(a).name))
+      .filter((a) => typeof a === 'string')
+      .join(', ')
+  } else {
+    author = record(authorValues).name
+  }
+
   const openGraph = record(metadata.openGraph)
   const twitter = record(metadata.twitter)
+  let authorMetadata
+
+  if (typeof author === 'string' && author) {
+    const authorEvidence =
+      metadata.author || metadata.authors
+        ? ('metadata.author/authors' as const)
+        : ('metadata.jsonLd.author' as const)
+
+    authorMetadata = { author: { name: author, evidence: authorEvidence } }
+  } else {
+    authorMetadata = {}
+  }
+
   return {
     url: webUrl(String(page.url)),
     markdown,
@@ -129,17 +147,7 @@ export function extractResult(raw: unknown): Extraction {
     partial: page.isPartial === true,
     requestId:
       typeof page.request_id === 'string' ? page.request_id : undefined,
-    ...(typeof author === 'string' && author
-      ? {
-          author: {
-            name: author,
-            evidence:
-              metadata.author || metadata.authors
-                ? 'metadata.author/authors'
-                : 'metadata.jsonLd.author',
-          },
-        }
-      : {}),
+    ...authorMetadata,
     imageUrls: urls(
       metadata.image,
       openGraph.image,
@@ -233,13 +241,7 @@ export async function downloadMedia(
         response?.status === 408,
         retryAfter(response?.headers),
         undefined,
-        response?.status === 429
-          ? 'rate_limited'
-          : response?.status === 408
-            ? 'timeout'
-            : response && response.status >= 500
-              ? 'remote_failed'
-              : 'remote_rejected',
+        classifyScrapeFailure(response?.status),
         response?.status
       )
     }
@@ -346,21 +348,19 @@ export async function collectMedia(
       continue
     }
 
-    const candidates =
-      kind === 'image'
-        ? extraction.imageUrls.slice(0, 3)
-        : extraction.iconUrl
-          ? [extraction.iconUrl]
-          : []
+    const candidates = mediaCandidates(kind, extraction)
 
     for (let i = 0; i < candidates.length; i++) {
       const url = candidates[i]
-      const shared =
-        result.image?.url === url
-          ? result.image
-          : result.icon?.url === url
-            ? result.icon
-            : undefined
+      let shared
+
+      if (result.image?.url === url) {
+        shared = result.image
+      } else if (result.icon?.url === url) {
+        shared = result.icon
+      } else {
+        shared = undefined
+      }
 
       if (shared) {
         result[kind] = shared
@@ -393,4 +393,28 @@ export async function collectMedia(
   }
 
   return result
+}
+
+/** Distingue un délai dépassé, un débit limité et un refus distant. */
+function classifyScrapeFailure(status: number | undefined) {
+  if (status === 429) {
+    return 'rate_limited' as const
+  } else if (status === 408) {
+    return 'timeout' as const
+  } else if (status && status >= 500) {
+    return 'remote_failed' as const
+  }
+
+  return 'remote_rejected' as const
+}
+
+/** Choisit les URLs de secours autorisées pour chaque type de média. */
+function mediaCandidates(kind: 'image' | 'icon', extraction: Extraction) {
+  if (kind === 'image') {
+    return extraction.imageUrls.slice(0, 3)
+  } else if (extraction.iconUrl) {
+    return [extraction.iconUrl]
+  }
+
+  return []
 }

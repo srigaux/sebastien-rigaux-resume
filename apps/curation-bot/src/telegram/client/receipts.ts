@@ -9,12 +9,17 @@ export function receiptKey(id: string) {
 /** Choisit un reçu remplaçable pour la progression ; préserve les accusés anciens dont l’origine est inconnue. */
 export async function processingReceiptKey(store: Store, id: string) {
   const receipt = await readReceiptKey(store, receiptKey(id))
+
   // Unknown legacy receipts may be old queue acknowledgements: keep them intact.
-  return receipt?.replaceable === true ||
+  if (
+    receipt?.replaceable === true ||
     receipt?.kind === 'media' ||
     receipt?.revision !== undefined
-    ? receiptKey(id)
-    : `telegram:processing:${id}`
+  ) {
+    return receiptKey(id)
+  }
+
+  return `telegram:processing:${id}`
 }
 
 /** Relit un reçu terminé et vérifie son identifiant Telegram avant de permettre sa réutilisation. */
@@ -36,9 +41,12 @@ export async function readReceiptKey(store: Store, key: string) {
     publicationDone?: string[]
     publicationStage?: PublicationStage
   }
-  return Number.isSafeInteger(receipt.messageId) && receipt.messageId > 0
-    ? receipt
-    : undefined
+
+  if (Number.isSafeInteger(receipt.messageId) && receipt.messageId > 0) {
+    return receipt
+  }
+
+  return undefined
 }
 
 /**

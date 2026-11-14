@@ -118,11 +118,17 @@ export class CurationWorkflow extends WorkflowEntrypoint<
 
       // Cancellation has priority over extraction/media backoffs and generation.
       // Publication remains protected by the checkpoint written before any SDK write.
-      const cancellation = !publicationStarted(item.state)
-        ? await step.do(`${prefix}-cancel-before-work`, stepConfig, () =>
-            store.pendingCancellation(item).then((value) => value ?? null)
-          )
-        : null
+      let cancellation
+
+      if (!publicationStarted(item.state)) {
+        cancellation = await step.do(
+          `${prefix}-cancel-before-work`,
+          stepConfig,
+          () => store.pendingCancellation(item).then((value) => value ?? null)
+        )
+      } else {
+        cancellation = null
+      }
 
       if (cancellation) {
         moveCuration(item, 'CANCELLED')
@@ -394,15 +400,9 @@ export class CurationWorkflow extends WorkflowEntrypoint<
       return true
     })
     await step.do(`${prefix}-release-item`, stepConfig, async () => {
-      await store.finish(
-        item,
-        item.status === 'publication_pending'
-          ? 'publication_pending'
-          : item.status === 'done'
-            ? 'done'
-            : 'cancelled',
-        this.env.PRISMIC_REPOSITORY
-      )
+      const publicationStatus = completionStatus(item.status)
+
+      await store.finish(item, publicationStatus, this.env.PRISMIC_REPOSITORY)
       return true
     })
     await step.do(
@@ -417,4 +417,15 @@ export class CurationWorkflow extends WorkflowEntrypoint<
       }
     )
   }
+}
+
+/** Projette le résultat du workflow dans les statuts de clôture autorisés. */
+function completionStatus(status: Item['status']) {
+  if (status === 'publication_pending') {
+    return 'publication_pending' as const
+  } else if (status === 'done') {
+    return 'done' as const
+  }
+
+  return 'cancelled' as const
 }

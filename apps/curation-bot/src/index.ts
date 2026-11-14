@@ -115,18 +115,25 @@ export default {
       return new Response('Invalid update', { status: 400 })
     }
 
-    const sender =
-      'message' in update
-        ? update.message?.from?.id
-        : 'callback_query' in update
-          ? update.callback_query?.from.id
-          : undefined
-    const chat =
-      'message' in update
-        ? update.message?.chat
-        : 'callback_query' in update
-          ? update.callback_query?.message?.chat
-          : undefined
+    let sender
+
+    if ('message' in update) {
+      sender = update.message?.from?.id
+    } else if ('callback_query' in update) {
+      sender = update.callback_query?.from.id
+    } else {
+      sender = undefined
+    }
+
+    let chat
+
+    if ('message' in update) {
+      chat = update.message?.chat
+    } else if ('callback_query' in update) {
+      chat = update.callback_query?.message?.chat
+    } else {
+      chat = undefined
+    }
 
     if (
       String(sender) !== env.TELEGRAM_USER_ID ||

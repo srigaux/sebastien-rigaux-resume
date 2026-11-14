@@ -38,10 +38,12 @@ export async function retryWaitNotice(
     const subject = /image|icon/.test(name)
       ? 'Le serveur du média'
       : 'Le service distant'
+
     const text = `⏳ ${subject} demande de patienter avant une nouvelle tentative.\nReprise dans environ ${minutes} minute(s), vers ${until} (heure belge).`
     const kb = !publicationStarted(item.state)
       ? new InlineKeyboard().text('🗑 Annuler', button(item, 'cancel'))
       : undefined
+
     await ensureReceipt(store, key, item.id, () =>
       api.sendMessage(item.chat_id, text, kb ? { reply_markup: kb } : {})
     )
@@ -98,15 +100,22 @@ export async function publicationNotice(
       receipt?.publicationStage,
       detail
     )
-    const text = complete
-      ? '🚀 C’est publié ! Les versions FR et EN sont prêtes dans Prismic.\nElles apparaîtront sur le site après sa prochaine reconstruction.'
-      : stage === 'accepted'
-        ? '✅ Publication FR/EN acceptée par Prismic !\nLa file continue ; je vérifie la mise en ligne en arrière-plan.'
-        : stage === 'attention'
-          ? `⚠️ La mise en ligne de ${item.state.draft?.fr.title ?? item.id} reste à confirmer.\n🔗 ${item.state.url}\nUtilise /retry ${item.id} pour vérifier ou choisir comment poursuivre.`
-          : stage === 'unconfirmed'
-            ? `⚠️ La réponse de publication manque pour ${item.id}. Je vais te proposer les actions de déblocage, sans recréer les documents.`
-            : checklist.text
+    let text
+
+    if (complete) {
+      text =
+        '🚀 C’est publié ! Les versions FR et EN sont prêtes dans Prismic.\nElles apparaîtront sur le site après sa prochaine reconstruction.'
+    } else if (stage === 'accepted') {
+      text =
+        '✅ Publication FR/EN acceptée par Prismic !\nLa file continue ; je vérifie la mise en ligne en arrière-plan.'
+    } else if (stage === 'attention') {
+      text = `⚠️ La mise en ligne de ${item.state.draft?.fr.title ?? item.id} reste à confirmer.\n🔗 ${item.state.url}\nUtilise /retry ${item.id} pour vérifier ou choisir comment poursuivre.`
+    } else if (stage === 'unconfirmed') {
+      text = `⚠️ La réponse de publication manque pour ${item.id}. Je vais te proposer les actions de déblocage, sans recréer les documents.`
+    } else {
+      text = checklist.text
+    }
+
     const metadata = {
       text,
       complete,
@@ -182,12 +191,17 @@ export async function analysisNotice(
     const key = `telegram:analysis:${item.id}`
     const old = await store.operation(key)
     const previous = old?.response
-      ? (JSON.parse(old.response) as { text: string; stage: AnalysisStage })
+      ? (JSON.parse(old.response) as {
+          text: string
+          stage: AnalysisStage
+        })
       : undefined
+
     const active =
       stage === 'paused' || stage === 'cancelled'
         ? (previous?.stage ?? 'catalog')
         : stage
+
     const text = analysisText(
       item,
       active,
@@ -199,15 +213,18 @@ export async function analysisNotice(
       return
     }
 
+    const analysisKeyboard =
+      stage === 'paused' || stage === 'cancelled'
+        ? new InlineKeyboard([])
+        : new InlineKeyboard().text('🗑 Annuler', button(item, 'cancel'))
+
     await sendProposal(
       item,
       { topics: [], sources: [] },
       telegramApi(env.TELEGRAM_BOT_TOKEN, 'durable'),
       store,
       text,
-      stage === 'paused' || stage === 'cancelled'
-        ? new InlineKeyboard([])
-        : new InlineKeyboard().text('🗑 Annuler', button(item, 'cancel'))
+      analysisKeyboard
     )
     await store.messages.recordAnalysis(
       key,

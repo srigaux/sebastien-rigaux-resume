@@ -275,6 +275,7 @@ export function reduceAction(
 
     s.revision++
     s.approvedRevision = undefined
+
     s.revisionNote =
       action.kind === 'tag-accept'
         ? 'Nouveau tag accepté.'

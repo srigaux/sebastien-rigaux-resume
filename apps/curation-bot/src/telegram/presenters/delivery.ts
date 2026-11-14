@@ -131,20 +131,26 @@ export async function deliverPresentation(
       fmt`⚠️ Je n’ai pas pu terminer cette version.\n🔗 ${s.url}\n\n${s.error ?? 'Utilise /retry pour réessayer.'}\n\n${F.i(`Fiche ${item.id} — version ${s.revision}`)}`
     )
     const key = `telegram:error:${item.id}:${attempt ?? `${item.generation}:${s.revision}`}`
-    await ensureReceipt(store, key, item.id, () =>
-      api.sendMessage(item.chat_id, errorMessage.text, {
+    await ensureReceipt(store, key, item.id, () => {
+      let recoveryButtons
+
+      if (publicationStarted(s)) {
+        recoveryButtons = {
+          reply_markup: new InlineKeyboard().text(
+            '🛠 Débloquer dans Prismic',
+            `recover-open:${item.id}`
+          ),
+        }
+      } else {
+        recoveryButtons = {}
+      }
+
+      return api.sendMessage(item.chat_id, errorMessage.text, {
         entities: errorMessage.entities,
         link_preview_options: { is_disabled: true },
-        ...(publicationStarted(s)
-          ? {
-              reply_markup: new InlineKeyboard().text(
-                '🛠 Débloquer dans Prismic',
-                `recover-open:${item.id}`
-              ),
-            }
-          : {}),
+        ...recoveryButtons,
       })
-    )
+    })
     const receipt = await readReceiptKey(store, key)
 
     if (receipt) {

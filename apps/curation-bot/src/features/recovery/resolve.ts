@@ -36,12 +36,20 @@ export async function resolve(
     env.TELEGRAM_CHAT_ID,
     s.itemId
   )
-  await prompt(
-    services,
-    s,
-    resumed === 'queued'
-      ? `✅ C’est débloqué ! ${s.itemId} reprend avec ses écritures déjà confirmées. Le cron relance le traitement ; tu peux suivre /status.`
-      : `✅ Cette opération est réconciliée. Une autre écriture attend encore une vérification : /retry ${s.itemId}.`
-  )
+  const resumeNotice = recoveryResumeNotice(s.itemId, resumed)
+
+  await prompt(services, s, resumeNotice)
   return true
+}
+
+/** Explique si la réconciliation autorise déjà la reprise de la fiche. */
+function recoveryResumeNotice(
+  itemId: string,
+  resumed: 'queued' | 'blocked' | undefined
+) {
+  if (resumed === 'queued') {
+    return `✅ C’est débloqué ! ${itemId} reprend avec ses écritures déjà confirmées. Le cron relance le traitement ; tu peux suivre /status.`
+  }
+
+  return `✅ Cette opération est réconciliée. Une autre écriture attend encore une vérification : /retry ${itemId}.`
 }

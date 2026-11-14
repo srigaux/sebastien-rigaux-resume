@@ -42,11 +42,14 @@ export async function beginRecovery(
   }
 
   const rows = await services.operations(id)
+  const publicationOperation =
+    item.status === 'publication_pending'
+      ? rows.find((o) => o.target.endsWith('/migration-release/publish'))
+      : undefined
+
   const op =
     rows.find((o) => o.status === 'pending' || conflict(o)) ??
-    (item.status === 'publication_pending'
-      ? rows.find((o) => o.target.endsWith('/migration-release/publish'))
-      : undefined) ??
+    publicationOperation ??
     [...rows].reverse().find((o) => {
       try {
         return (
@@ -179,13 +182,7 @@ export async function beginRecovery(
     await prompt(
       services,
       s,
-      `🛠 Débloquons ${id}\n🔗 ${item.state.url}\n\nLa réponse de création ${request.lang} manque.\n${
-        s.candidates.length
-          ? `J’ai trouvé ${s.candidates.length} correspondance(s) publiée(s), même en recherchant le lien d’origine. Choisis celle qui correspond à cette sélection.`
-          : s.readOk
-            ? 'Je ne retrouve pas de version publiée. Cela ne prouve pas l’absence d’un brouillon.'
-            : 'La lecture Prismic a échoué. Je ne peux pas conclure que le document est absent.'
-      }\n\nOuvre Prismic et vérifie aussi les brouillons et la release de migration. Tu peux répondre à ce message avec l’URL d’édition du document concerné.`,
+      `🛠 Débloquons ${id}\n🔗 ${item.state.url}\n\nLa réponse de création ${request.lang} manque.\n${formatInspectionResult(s.candidates.length, s.readOk)}\n\nOuvre Prismic et vérifie aussi les brouillons et la release de migration. Tu peux répondre à ce message avec l’URL d’édition du document concerné.`,
       kb
     )
   } else if (
@@ -219,4 +216,18 @@ export async function beginRecovery(
   }
 
   return true
+}
+
+/** Explique ce que la lecture publique permet de conclure sur les candidats. */
+function formatInspectionResult(
+  candidateCount: number,
+  readSucceeded: boolean
+) {
+  if (candidateCount) {
+    return `J’ai trouvé ${candidateCount} correspondance(s) publiée(s), même en recherchant le lien d’origine. Choisis celle qui correspond à cette sélection.`
+  } else if (readSucceeded) {
+    return 'Je ne retrouve pas de version publiée. Cela ne prouve pas l’absence d’un brouillon.'
+  }
+
+  return 'La lecture Prismic a échoué. Je ne peux pas conclure que le document est absent.'
 }

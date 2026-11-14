@@ -33,8 +33,17 @@ export async function main(
     const data = await response.json()
 
     if (!data.ok) {
+      let telegramErrorDescription
+
+      if (data.error_code === 409) {
+        telegramErrorDescription =
+          '\nArrêtez tout autre programme utilisant getUpdates. Si un webhook est actif, consultez la commande info ; unregister permet de le retirer explicitement en conservant les messages en attente.'
+      } else {
+        telegramErrorDescription = ''
+      }
+
       throw new Error(
-        `Telegram ${method} failed (${data.error_code}): ${String(data.description ?? 'Unknown error').replaceAll(token, '[redacted]')}${data.error_code === 409 ? '\nArrêtez tout autre programme utilisant getUpdates. Si un webhook est actif, consultez la commande info ; unregister permet de le retirer explicitement en conservant les messages en attente.' : ''}`
+        `Telegram ${method} failed (${data.error_code}): ${String(data.description ?? 'Unknown error').replaceAll(token, '[redacted]')}${telegramErrorDescription}`
       )
     }
 

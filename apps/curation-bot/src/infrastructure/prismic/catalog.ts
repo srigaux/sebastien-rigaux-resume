@@ -83,14 +83,20 @@ export async function catalog(env: Env, fresh = false): Promise<Catalog> {
     client.getAllByType('topic', { lang: '*' }),
     client.getAllByType('discovery_source', { lang: 'fr-be' }),
   ])
-  const map = (doc: TopicDocument | DiscoverySourceDocument) => ({
-    id: doc.id,
-    uid: doc.uid,
-    name: String(doc.data.name ?? doc.uid),
-    ...('url' in doc.data && 'url' in doc.data.url && doc.data.url.url
-      ? { url: doc.data.url.url }
-      : {}),
-  })
+  const map = (doc: TopicDocument | DiscoverySourceDocument) => {
+    const documentUrl =
+      'url' in doc.data && 'url' in doc.data.url && doc.data.url.url
+        ? { url: doc.data.url.url }
+        : {}
+
+    return {
+      id: doc.id,
+      uid: doc.uid,
+      name: String(doc.data.name ?? doc.uid),
+      ...documentUrl,
+    }
+  }
+
   const value = {
     topics: topics
       .filter((doc) => doc.lang === 'fr-be')
@@ -160,27 +166,37 @@ export async function publishedDuplicates(
         doc.id,
         ...doc.alternate_languages.map((d) => d.id),
       ].sort()[0]
-      const french =
-        doc.lang === 'fr-be'
-          ? doc
-          : docs.find(
-              (candidate) =>
-                candidate.lang === 'fr-be' &&
-                doc.alternate_languages.some(
-                  (translation) => translation.id === candidate.id
-                )
+      let french
+
+      if (doc.lang === 'fr-be') {
+        french = doc
+      } else {
+        french = docs.find(
+          (candidate) =>
+            candidate.lang === 'fr-be' &&
+            doc.alternate_languages.some(
+              (translation) => translation.id === candidate.id
             )
+        )
+      }
+
       const display = french ?? doc
+      let publishedLink
+
+      if (french?.uid) {
+        publishedLink = {
+          url: `https://sebastien.rigaux.be/veille/liens/${encodeURIComponent(french.uid)}`,
+        }
+      } else {
+        publishedLink = {}
+      }
+
       found.set(group, {
         title:
           prismic.asText(display.data.title) ||
           display.uid ||
           'Un lien déjà sélectionné',
-        ...(french?.uid
-          ? {
-              url: `https://sebastien.rigaux.be/veille/liens/${encodeURIComponent(french.uid)}`,
-            }
-          : {}),
+        ...publishedLink,
       })
     } catch {
       /* An unrelated empty legacy URL does not match. */

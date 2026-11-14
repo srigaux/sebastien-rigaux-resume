@@ -21,11 +21,7 @@ export class RemoteError extends BotError {
     code?: ReasonCode,
     httpStatus?: number
   ) {
-    super(
-      message,
-      code ?? (timeout ? 'timeout' : retryAfter ? 'rate_limited' : 'network'),
-      httpStatus
-    )
+    super(message, code ?? defaultFailureCode(timeout, retryAfter), httpStatus)
   }
 }
 
@@ -40,9 +36,12 @@ function parseRetryAfter(headers?: {
   }
 
   const seconds = Number(value)
-  return Number.isFinite(seconds)
-    ? Math.max(0, seconds * 1000)
-    : Math.max(0, Date.parse(value) - Date.now()) || 0
+
+  if (Number.isFinite(seconds)) {
+    return Math.max(0, seconds * 1000)
+  }
+
+  return Math.max(0, Date.parse(value) - Date.now()) || 0
 }
 
 /** Convertit une erreur externe en décision de retry ; les refus métier restent non rejouables automatiquement. */
@@ -77,23 +76,17 @@ export function classify(error: unknown): RemoteError {
     ['AbortError', 'TimeoutError', 'APIConnectionTimeoutError'].includes(
       e?.name ?? ''
     )
+  const remoteFailureMessage = status
+    ? `Service distant : HTTP ${status}.`
+    : ('Connexion au service distant interrompue.' as const)
+
   return new RemoteError(
-    status
-      ? `Service distant : HTTP ${status}.`
-      : 'Connexion au service distant interrompue.',
+    remoteFailureMessage,
     timeout || !status || status === 429 || status >= 500,
     timeout,
     parseRetryAfter(e?.headers),
     e?.requestID ?? e?.request_id,
-    timeout
-      ? 'timeout'
-      : status === 429
-        ? 'rate_limited'
-        : status && status >= 500
-          ? 'remote_failed'
-          : status
-            ? 'remote_rejected'
-            : 'network',
+    remoteFailureCode(timeout, status),
     status
   )
 }
@@ -198,3 +191,29 @@ export async function retry<T>(
 
 /** Expose la conversion de Retry-After en durée pour la politique durable commune. */
 export { parseRetryAfter as retryAfter }
+
+/** Classe un échec sans code fournisseur explicite. */
+function defaultFailureCode(timeout: boolean, retryAfter: number) {
+  if (timeout) {
+    return 'timeout' as const
+  } else if (retryAfter) {
+    return 'rate_limited' as const
+  }
+
+  return 'network' as const
+}
+
+/** Classe le délai dépassé, le débit, les erreurs serveur et les refus. */
+function remoteFailureCode(timeout: boolean, status: number | undefined) {
+  if (timeout) {
+    return 'timeout' as const
+  } else if (status === 429) {
+    return 'rate_limited' as const
+  } else if (status && status >= 500) {
+    return 'remote_failed' as const
+  } else if (status) {
+    return 'remote_rejected' as const
+  }
+
+  return 'network' as const
+}

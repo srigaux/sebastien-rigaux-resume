@@ -41,40 +41,54 @@ export function errorFields(error: unknown): Fields {
     request_id?: unknown
     stack?: unknown
   } | null
+  const errorType =
+    typeof value?.name === 'string'
+      ? value.name.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 80)
+      : ('UnknownError' as const)
+
+  let httpStatus
+
+  if (typeof value?.status === 'number') {
+    httpStatus = value.status
+  } else if (typeof value?.statusCode === 'number') {
+    httpStatus = value.statusCode
+  } else if (typeof value?.error_code === 'number') {
+    httpStatus = value.error_code
+  } else {
+    httpStatus = undefined
+  }
+
+  let sanitizedStack
+
+  if (typeof value?.stack === 'string') {
+    sanitizedStack = value.stack
+      .split('\n')
+      .filter((line) => /^\s+at /.test(line))
+      .slice(0, 8)
+      .map((line) => line.replace(/https?:\/\/\S+/g, '[url]'))
+      .join('\n')
+  } else {
+    sanitizedStack = undefined
+  }
+
   return {
     reasonCode: reasonCode(value?.reasonCode),
-    errorType:
-      typeof value?.name === 'string'
-        ? value.name.replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 80)
-        : 'UnknownError',
-    httpStatus:
-      typeof value?.status === 'number'
-        ? value.status
-        : typeof value?.statusCode === 'number'
-          ? value.statusCode
-          : typeof value?.error_code === 'number'
-            ? value.error_code
-            : undefined,
+    errorType,
+    httpStatus,
     providerRequestId: safeId(
       value?.requestId ?? value?.requestID ?? value?.request_id
     ),
     // Exclude the first line (the potentially sensitive exception message).
-    stack:
-      typeof value?.stack === 'string'
-        ? value.stack
-            .split('\n')
-            .filter((line) => /^\s+at /.test(line))
-            .slice(0, 8)
-            .map((line) => line.replace(/https?:\/\/\S+/g, '[url]'))
-            .join('\n')
-        : undefined,
+    stack: sanitizedStack,
   }
 }
 
 function safeId(value: unknown) {
-  return typeof value === 'string' && /^[a-zA-Z0-9_.:-]{1,150}$/.test(value)
-    ? value
-    : undefined
+  if (typeof value === 'string' && /^[a-zA-Z0-9_.:-]{1,150}$/.test(value)) {
+    return value
+  }
+
+  return undefined
 }
 
 const descriptions: Record<string, string> = {
@@ -216,9 +230,9 @@ function message(event: string, fields: Fields): string {
   let text = descriptions[event] ?? event.replaceAll('.', ' ')
 
   if (event.startsWith('operation.')) {
-    text = `${task} — ${event === 'operation.start' ? 'en cours' : event === 'operation.complete' ? 'terminé' : 'échec'}`
+    text = `${task} — ${operationOutcome(event)}`
   } else if (event.startsWith('retry.')) {
-    text = `${task} — ${event === 'retry.failed' ? 'tentative échouée' : event === 'retry.scheduled' ? 'nouvelle tentative prévue' : 'arrêt des tentatives'}`
+    text = `${task} — ${retryOutcome(event)}`
   }
 
   // Only selected metadata: never interpolate raw SDK errors, URLs or content.
@@ -511,4 +525,26 @@ export function observedSteps(step: Steps): Steps {
       ),
     sleep: (name, duration) => step.sleep(name, duration),
   }
+}
+
+/** Traduit la phase d’une opération pour le journal lisible. */
+function operationOutcome(event: string) {
+  if (event === 'operation.start') {
+    return 'en cours' as const
+  } else if (event === 'operation.complete') {
+    return 'terminé' as const
+  }
+
+  return 'échec' as const
+}
+
+/** Traduit le résultat d’une tentative et sa prochaine étape. */
+function retryOutcome(event: string) {
+  if (event === 'retry.failed') {
+    return 'tentative échouée' as const
+  } else if (event === 'retry.scheduled') {
+    return 'nouvelle tentative prévue' as const
+  }
+
+  return 'arrêt des tentatives' as const
 }

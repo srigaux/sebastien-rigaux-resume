@@ -75,10 +75,14 @@ export async function recoveryReply(
   }
 
   setRecovery(s, { type: 'EXISTING', documentId: id })
+  const translationLinkNotice = request.alternate_language_id
+    ? `, liée à la fiche ${request.alternate_language_id}`
+    : ('' as const)
+
   await prompt(
     services,
     s,
-    `🔗 ${id}\nConfirmes-tu que cette fiche correspond à ${s.itemId}, en ${request.lang}${request.alternate_language_id ? `, liée à la fiche ${request.alternate_language_id}` : ''} ?\nJe ne peux pas lire ce brouillon avec la Content API. Je réutiliserai son ID pour compléter la proposition validée. Vérifie qu’il n’existe pas un autre brouillon de cette sélection dans la release.`,
+    `🔗 ${id}\nConfirmes-tu que cette fiche correspond à ${s.itemId}, en ${request.lang}${translationLinkNotice} ?\nJe ne peux pas lire ce brouillon avec la Content API. Je réutiliserai son ID pour compléter la proposition validée. Vérifie qu’il n’existe pas un autre brouillon de cette sélection dans la release.`,
     new RecoveryKeyboard().text(
       '✅ Oui, réutiliser cette fiche',
       callback(s, 'confirm')
