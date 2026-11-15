@@ -11,6 +11,7 @@ import { Store } from '@/infrastructure/persistence/store'
 import { isNotModified } from '@/telegram/client/errors'
 import { ensureReceipt } from '@/telegram/client/receipts'
 import { queueView } from '@/telegram/handlers/queue'
+import { publicationNotice } from '@/telegram/presenters/progress'
 
 import { inspectionCallback } from './inspection'
 
@@ -164,6 +165,10 @@ export function callbacks(env: Env) {
           ? 'Publication validée. Je démarre les vérifications.'
           : '👌 C’est noté !',
     })
+
+    if (kind === 'approve') {
+      await publicationNotice(env, item, 'requested')
+    }
   })
 
   return composer

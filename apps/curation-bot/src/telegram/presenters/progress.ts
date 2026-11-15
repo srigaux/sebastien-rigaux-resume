@@ -13,7 +13,7 @@ import { telegramApi } from '@/telegram/client/api'
 import { conversationReply } from '@/telegram/client/conversation'
 import { ensureReceipt, readReceiptKey } from '@/telegram/client/receipts'
 
-import { recordProgress, updateFollowup } from './followup'
+import { followupKey, recordProgress, updateFollowup } from './followup'
 import {
   type AnalysisStage,
   analysisText,
@@ -39,7 +39,9 @@ export async function retryWaitNotice(
       item,
       previous?.resumeText ??
         previous?.text ??
-        `${linkHeading(item)}\n🔄 Traitement repris.`
+        `${linkHeading(item)}\n🔄 Traitement repris.`,
+      undefined,
+      previous?.phase
     )
 
     if (previous) {
@@ -66,7 +68,7 @@ export async function retryWaitNotice(
     kb.text('🗑 Annuler', button(item, 'cancel'))
   }
 
-  await updateFollowup(env, item, text, kb)
+  await updateFollowup(env, item, text, kb, previous?.phase)
   await repo.progress(item.id, {
     phase: previous?.phase ?? 'preparation',
     stage: previous?.stage ?? name,
@@ -82,22 +84,27 @@ export async function retryWaitNotice(
 export async function publicationNotice(
   env: Env,
   item: Item,
-  stage: boolean | PublicationStage = false,
+  stage: boolean | PublicationStage | 'requested' = false,
   detail?: string
 ) {
   const store = new Store(env.DB)
   const api = telegramApi(env.TELEGRAM_BOT_TOKEN, 'durable')
-  const existing = await readReceiptKey(store, `telegram:followup:${item.id}`)
+  const key = followupKey(item.id, 'publication')
+  const existing = await readReceiptKey(store, key)
   const legacy = await readReceiptKey(store, `telegram:publication:${item.id}`)
 
-  if (existing?.complete || legacy?.complete) {
+  if (
+    existing?.complete ||
+    legacy?.complete ||
+    (stage === 'requested' && existing)
+  ) {
     return
   }
 
   const text = publicationText(item, stage, detail)
 
   try {
-    await updateFollowup(env, item, text)
+    await updateFollowup(env, item, text, undefined, 'publication')
     await recordProgress(env, item, 'publication', String(stage), text)
 
     if (stage === true) {
@@ -112,13 +119,10 @@ export async function publicationNotice(
             link_preview_options: { is_disabled: true },
           })
       )
-      const receipt = await readReceiptKey(
-        store,
-        `telegram:followup:${item.id}`
-      )
+      const receipt = await readReceiptKey(store, key)
 
       if (receipt) {
-        await store.completed(`telegram:followup:${item.id}`, {
+        await store.completed(key, {
           ...receipt,
           complete: true,
         })
@@ -140,10 +144,14 @@ export async function publicationNotice(
 /** Distingue acceptation, confirmation et déploiement non vérifié. */
 function publicationText(
   item: Item,
-  stage: boolean | PublicationStage,
+  stage: boolean | PublicationStage | 'requested',
   detail?: string
 ) {
   const header = linkHeading(item)
+
+  if (stage === 'requested') {
+    return `${header}\n📨 Demande de publication enregistrée.\nLes vérifications vont démarrer ; les étapes seront affichées dans ce message.`
+  }
 
   if (stage === true) {
     return `${header}\n✅ Publication FR/EN confirmée dans Prismic.\nDéploiement du site non vérifié.`

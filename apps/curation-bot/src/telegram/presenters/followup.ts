@@ -9,16 +9,17 @@ import { conversationReply } from '@/telegram/client/conversation'
 import { isMissingMessage, isNotModified } from '@/telegram/client/errors'
 import { ensureReceipt, readReceiptKey } from '@/telegram/client/receipts'
 
-/** Actualise le suivi unique ; une suppression Telegram crée un remplacement mémorisé. */
+/** Actualise le suivi de la phase ; une suppression Telegram crée un remplacement mémorisé. */
 export async function updateFollowup(
   env: Env,
   item: Item,
   text: string,
-  keyboard = new InlineKeyboard([])
+  keyboard = new InlineKeyboard([]),
+  phase: 'preparation' | 'publication' = 'preparation'
 ) {
   const store = new Store(env.DB)
   const api = telegramApi(env.TELEGRAM_BOT_TOKEN, 'durable')
-  const key = `telegram:followup:${item.id}`
+  const key = followupKey(item.id, phase)
   const receipt = await readReceiptKey(store, key)
 
   if (receipt?.complete || receipt?.text === text) {
@@ -86,4 +87,13 @@ export async function recordProgress(
     stage,
     text,
   })
+}
+
+/** Sépare le suivi de publication du message de préparation, devenu ancien après la relecture. */
+export function followupKey(id: string, phase: 'preparation' | 'publication') {
+  if (phase === 'publication') {
+    return `telegram:publication-followup:${id}`
+  }
+
+  return `telegram:followup:${id}`
 }

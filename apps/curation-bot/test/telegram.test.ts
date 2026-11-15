@@ -293,8 +293,8 @@ it('accepte une réponse à la bonne version et refuse une approbation sans réf
     revision: 1,
   })
 })
-it('n’enregistre pas une ancienne réponse et déduplique les callbacks', async () => {
-  telegramApi()
+it('accuse la publication en bas du chat et déduplique les callbacks sans effacer la progression', async () => {
+  const calls = receiptApi()
   const store = new Store(env.DB)
   const item = fixture()
   item.state.revision = 2
@@ -308,6 +308,7 @@ it('n’enregistre pas une ancienne réponse et déduplique les callbacks', asyn
     .run()
   await handleUpdate(env, update(304, 'Insiste sur les performances.', 10))
   expect(await store.nextAction(item.id)).toBeUndefined()
+  calls.length = 0
   const callback: Update = {
     update_id: 305,
     callback_query: {
@@ -322,8 +323,31 @@ it('n’enregistre pas une ancienne réponse et déduplique les callbacks', asyn
       },
     },
   }
+  await store.messages.recordReceipt(
+    `telegram:followup:${item.id}`,
+    item.id,
+    'telegram.receipt',
+    JSON.stringify({ messageId: 8, text: 'Prêt à relire' }),
+    item.created_at
+  )
   await handleUpdate(env, callback)
+  const acknowledgement = calls.filter((call) => call.method === 'sendMessage')
+  expect(acknowledgement).toHaveLength(1)
+  expect(acknowledgement[0].body.text).toContain(
+    'Demande de publication enregistrée'
+  )
+  expect(await store.nextAction(item.id)).toBeDefined()
+  await publicationNotice(env, item, 'create-fr')
   await handleUpdate(env, callback)
+  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
+  const progress = calls.filter((call) => call.method === 'editMessageText')
+  expect(progress).toHaveLength(1)
+  expect(progress[0].body.message_id).not.toBe(8)
+  expect(
+    JSON.parse(
+      (await store.operation(`telegram:followup:${item.id}`))!.response!
+    ).text
+  ).toBe('Prêt à relire')
   expect(
     (await env.DB.prepare('SELECT * FROM actions').all()).results
   ).toHaveLength(1)
@@ -1302,4 +1326,38 @@ it('affiche /status avec un numéro ou depuis le bouton de la file', async () =>
   expect(
     calls.filter((c) => c.method === 'sendMessage').at(-1)!.body.text
   ).toContain('En attente de préparation')
+})
+
+it('crée le suivi de publication même sans callback et y conserve les attentes et reprises', async () => {
+  const { analysisNotice, retryWaitNotice } =
+    await import('@/telegram/presenters/progress')
+  const calls = receiptApi()
+  const item = fixture('u930')
+  item.state.draft = undefined
+  const store = new Store(env.DB)
+  await store.enqueue(item.id, 930, '1', item.state, item.created_at)
+  await analysisNotice(env, item, 'catalog')
+  const preparation = JSON.parse(
+    (await store.operation(`telegram:followup:${item.id}`))!.response!
+  )
+  await publicationNotice(env, item)
+  const publication = JSON.parse(
+    (await store.operation(`telegram:publication-followup:${item.id}`))!
+      .response!
+  )
+  expect(publication.messageId).not.toBe(preparation.messageId)
+  await retryWaitNotice(env, item, 'publication-preflight-backoff-0', 1000)
+  await retryWaitNotice(env, item, 'publication-preflight-backoff-0')
+  const edits = calls.filter((call) => call.method === 'editMessageText')
+  expect(edits).toHaveLength(2)
+  expect(
+    edits.every((call) => call.body.message_id === publication.messageId)
+  ).toBe(true)
+  await publicationNotice(env, item, true)
+  await publicationNotice(env, item, true)
+  const sends = calls.filter((call) => call.method === 'sendMessage')
+  expect(sends).toHaveLength(3)
+  expect(sends.at(-1)!.body.reply_parameters.message_id).toBe(
+    publication.messageId
+  )
 })
