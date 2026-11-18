@@ -66,6 +66,75 @@ it('sends complete tag details once per revision and tracks replies separately',
   ).toMatchObject({ item_id: item.id, revision: item.state.revision })
 })
 
+it('edits tag choices in place without resending details, including after indices shift', async () => {
+  const { applyAction } = await import('@/infrastructure/cloudflare/actions')
+  const calls = receiptApi()
+  const item = fixture('u-tag-edit')
+  const copy = {
+    name: 'Server Components',
+    uid: 'server-components',
+    description: 'Composants exécutés sur le serveur.',
+    aliases: [],
+    seoTitle: 'Server Components',
+    seoDescription: 'Ressources sur les composants serveur.',
+  }
+  const serverTag = {
+    category: 'concept-technique' as const,
+    fr: copy,
+    en: copy,
+    relatedUids: ['react'],
+  }
+  const streamingTag = {
+    ...serverTag,
+    fr: { ...copy, name: 'Streaming', uid: 'streaming' },
+    en: { ...copy, name: 'Streaming', uid: 'streaming' },
+  }
+  item.state.draft!.newTags = [serverTag, streamingTag]
+  await presentTagProposal(env, item, tagCatalog)
+  const messageId = item.state.proposalMessageId
+  const originalRevision = item.state.revision
+
+  for (const kind of ['tag-accept', 'tag-reject', 'tag-accept'] as const) {
+    expect(
+      await applyAction(env, actionSteps, 'tag-test', item, tagCatalog, {
+        kind,
+        value: '0',
+        revision: item.state.revision,
+      })
+    ).toBeUndefined()
+    item.status = 'review'
+    await presentTagProposal(env, item, tagCatalog)
+    await presentTagProposal(env, item, tagCatalog)
+    expect(item.state.proposalMessageId).toBe(messageId)
+  }
+
+  expect(
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(3) // Deux détails initiaux et une seule proposition.
+  const lastEdit = calls
+    .filter((call) => call.method === 'editMessageText')
+    .at(-1)!
+  expect(lastEdit.body.message_id).toBe(messageId)
+  const buttons = lastEdit.body.reply_markup.inline_keyboard.flat()
+  expect(buttons).toContainEqual(
+    expect.objectContaining({ text: '✅ Streaming' })
+  )
+  expect(buttons).not.toContainEqual(
+    expect.objectContaining({ text: '✅ Server Components' })
+  )
+  expect(item.state.draft!.newTags).toStrictEqual([streamingTag])
+  expect(
+    await applyAction(env, actionSteps, 'tag-test', item, tagCatalog, {
+      kind: 'tag-reject',
+      value: '0',
+      revision: originalRevision,
+    })
+  ).toBeDefined()
+  expect(item.state.draft!.newTags).toStrictEqual([streamingTag])
+})
+
 it.each([false, true])(
   'met à jour une checklist puis la remplace par la proposition sans média : file=%s',
   async (queued) => {

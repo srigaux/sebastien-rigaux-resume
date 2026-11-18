@@ -33,9 +33,14 @@ export async function sendProposal(
     await updateFollowupForReview(item, store, api)
   }
 
+  // Les choix de relecture réutilisent une proposition dont les détails sont
+  // déjà envoyés. Une nouvelle rédaction réinitialise sourceEditMessageId.
   const tagProposals: NonNullable<
     NonNullable<Item['state']['draft']>['newTags']
-  > = content ? [] : (item.state.draft?.newTags ?? [])
+  > =
+    content || item.state.sourceEditMessageId
+      ? []
+      : (item.state.draft?.newTags ?? [])
 
   for (const [index, tag] of tagProposals.entries()) {
     const detailKey = `tag-detail:${item.id}:${item.state.revision}:${index}`
