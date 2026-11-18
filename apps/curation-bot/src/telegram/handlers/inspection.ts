@@ -10,8 +10,8 @@ import {
   type Incident,
   incidentKeyboard,
   incidentMessage,
+  richIncidentMessage,
 } from '@/telegram/presenters/diagnostic'
-import { linkHeading } from '@/telegram/presenters/labels'
 
 /** Traite les actions de lecture et de correction guidée avant les événements métier. */
 export async function inspectionCallback(
@@ -41,6 +41,19 @@ export async function inspectionCallback(
       current.generation !== incident.generation
     ) {
       incident.buttons = []
+    }
+
+    if (incident.presentation === 'rich') {
+      await ctx
+        .editMessageText(richIncidentMessage(incident), {
+          reply_markup: { inline_keyboard: incident.buttons },
+        })
+        .catch((error: unknown) => {
+          if (!isNotModified(error)) {
+            throw error
+          }
+        })
+      return true
     }
 
     const expanded = data.endsWith('show')
@@ -96,7 +109,7 @@ export async function inspectionCallback(
   const key = `telegram:correction-prompt:${item.id}:${item.state.revision}`
   await ensureReceipt(store, key, item.id, () =>
     ctx.reply(
-      `${linkHeading(item)}\nQuelle correction souhaites-tu pour la version ${item.state.revision} ?`,
+      `Quelle correction souhaites-tu pour la version ${item.state.revision} ?`,
       {
         reply_parameters: {
           message_id: messageId!,

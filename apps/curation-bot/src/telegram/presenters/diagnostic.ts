@@ -1,4 +1,5 @@
 import { InlineKeyboard } from 'grammy'
+import type { InputRichMessage } from 'grammy/types'
 
 import type { Diagnostic } from '@/domain/diagnostic'
 import type { Item } from '@/domain/model'
@@ -9,6 +10,9 @@ import { linkHeading } from './labels'
 
 /** Instantané d’incident conservé par ID technique et référence de message. */
 export type Incident = {
+  /** Présentation réellement envoyée ; absent pour les anciens messages texte. */
+  presentation?: 'rich'
+
   /** En-tête stable, même après recyclage du numéro. */
   heading: string
   /** Version de la proposition concernée. */
@@ -130,4 +134,29 @@ function truncateDiagnostic(value: string, limit: number) {
   }
 
   return truncated
+}
+
+/** Présente la cause immédiatement et conserve la trace complète dans un détail natif repliable. */
+export function richIncidentMessage(incident: Incident): InputRichMessage {
+  const compact = incidentMessage(incident)
+  const expanded = incidentMessage(incident, true)
+  const details = expanded.text.slice(compact.text.length + 2)
+  return {
+    blocks: [
+      {
+        type: 'paragraph',
+        text: {
+          type: 'bold',
+          text: `❌ Traitement interrompu · version ${incident.revision}`,
+        },
+      },
+      { type: 'paragraph', text: compact.text.split('\n').slice(3).join('\n') },
+      {
+        type: 'details',
+        summary: 'Détails techniques',
+        blocks: [{ type: 'pre', text: details }],
+      },
+    ],
+    skip_entity_detection: true,
+  }
 }

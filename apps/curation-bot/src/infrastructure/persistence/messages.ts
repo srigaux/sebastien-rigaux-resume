@@ -63,6 +63,16 @@ export class MessagesRepository {
       .all<{ message_id: number; role: string }>()
   }
 
+  /** Retrouve le dernier diagnostic de cette fiche, sans toucher aux propositions de relecture. */
+  async latestDiagnostic(chatId: string, itemId: string) {
+    return this.db
+      .prepare(
+        "SELECT message_id FROM messages WHERE chat_id=? AND item_id=? AND role='diagnostic' ORDER BY message_id DESC LIMIT 1"
+      )
+      .bind(chatId, itemId)
+      .first<{ message_id: number }>()
+  }
+
   /** Actualise le reçu du message de progression réutilisé pendant l’analyse. */
   async recordAnalysis(
     key: string,

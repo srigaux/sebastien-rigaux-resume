@@ -4,7 +4,12 @@ import type { Item } from '@/domain/model'
 import { selectionLabel } from '@/domain/selection-code'
 import { type Env } from '@/infrastructure/cloudflare/env'
 import { Store } from '@/infrastructure/persistence/store'
-import { linkHeading, stageLabels } from '@/telegram/presenters/labels'
+import { conversationReply } from '@/telegram/client/conversation'
+import {
+  linkHeading,
+  stageLabels,
+  withoutLinkHeading,
+} from '@/telegram/presenters/labels'
 
 /** Affiche séparément la fiche active, le verrou de publication et les sélections encore en attente. */
 export async function statusCommand(env: Env, ctx: Context) {
@@ -99,16 +104,18 @@ export async function showLinkStatus(env: Env, ctx: Context, id: string) {
   }
 
   const saved = await store.telegramLinks.get(id)
+  const reply = await conversationReply(store, item)
   const text = [
-    linkHeading(item),
+    reply.reply_parameters ? undefined : linkHeading(item),
     stageLabels[item.status],
     `Version ${item.state.revision}`,
-    saved.progress?.text,
+    saved.progress?.text && withoutLinkHeading(saved.progress.text),
     item.state.error,
   ]
     .filter(Boolean)
     .join('\n\n')
   await ctx.reply(text.slice(0, 4000), {
+    ...reply,
     link_preview_options: { is_disabled: true },
     reply_markup: new InlineKeyboard().text('Actualiser', `status:${item.id}`),
   })

@@ -3,7 +3,6 @@ import type { MessageEntity } from 'grammy/types'
 import MarkdownIt from 'markdown-it'
 
 import type { Catalog, Draft, Item, PublicationStage } from '@/domain/model'
-import type { TagProposal } from '@/domain/tags'
 import { publicationAccepted } from '@/features/publication/machine'
 
 import { linkHeading } from './labels'
@@ -169,28 +168,6 @@ export function proposalMessage(item: Item, cats: Catalog): MessagePayload {
     ...creditLine,
     ...missingMediaNotice,
   ])
-}
-
-// One plain-text message per tag stays below Telegram's 4096-character limit,
-// even with both locales, all aliases and SEO. Reply tracking remains revision-bound.
-/** Présente les détails complets d’un nouveau tag afin que l’approbation porte sur son contenu exact. */
-export function tagProposalText(tag: TagProposal): string {
-  return [
-    `➕ ${tag.fr.name} / ${tag.en.name}`,
-    `Catégorie : ${tag.category}`,
-    ...(['fr', 'en'] as const).flatMap((locale) => [
-      '',
-      locale === 'fr' ? '🇫🇷 Français' : '🇬🇧 English',
-      tag[locale].description,
-      `Slug : ${tag[locale].uid}`,
-      `Alias : ${tag[locale].aliases.join(' · ') || '—'}`,
-      `Titre SEO : ${tag[locale].seoTitle}`,
-      `Description SEO : ${tag[locale].seoDescription}`,
-    ]),
-    '',
-    `Tags associés : ${tag.relatedUids.join(' · ') || '—'}`,
-    'Réponds avec tes corrections pour modifier ou remplacer ce tag.',
-  ].join('\n')
 }
 
 /** Présente les correspondances détectées, en conservant uniquement les liens affichables. */

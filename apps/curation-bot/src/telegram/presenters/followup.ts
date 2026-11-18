@@ -9,6 +9,8 @@ import { conversationReply } from '@/telegram/client/conversation'
 import { isMissingMessage, isNotModified } from '@/telegram/client/errors'
 import { ensureReceipt, readReceiptKey } from '@/telegram/client/receipts'
 
+import { withoutLinkHeading } from './labels'
+
 /** Actualise le suivi de la phase ; une suppression Telegram crée un remplacement mémorisé. */
 export async function updateFollowup(
   env: Env,
@@ -22,17 +24,24 @@ export async function updateFollowup(
   const key = followupKey(item.id, phase)
   const receipt = await readReceiptKey(store, key)
 
-  if (receipt?.complete || receipt?.text === text) {
+  const reply = await conversationReply(store, item)
+  const quoted = receipt
+    ? (receipt.quoted ??
+      Boolean((await store.telegramLinks.get(item.id)).origin))
+    : Boolean(reply.reply_parameters)
+  const displayText = quoted ? withoutLinkHeading(text) : text
+
+  if (receipt?.complete || receipt?.text === displayText) {
     return
   }
 
   if (receipt) {
     try {
-      await api.editMessageText(item.chat_id, receipt.messageId, text, {
+      await api.editMessageText(item.chat_id, receipt.messageId, displayText, {
         reply_markup: keyboard,
         link_preview_options: { is_disabled: true },
       })
-      await store.completed(key, { ...receipt, text })
+      await store.completed(key, { ...receipt, text: displayText, quoted })
       return
     } catch (error) {
       if (isNotModified(error)) {
@@ -46,24 +55,23 @@ export async function updateFollowup(
   }
 
   const sendKey = receipt ? `${key}:replacement:${receipt.messageId}` : key
-  const reply = await conversationReply(store, item)
   await ensureReceipt(
     store,
     sendKey,
     item.id,
     () =>
-      api.sendMessage(item.chat_id, text, {
+      api.sendMessage(item.chat_id, displayText, {
         ...reply,
         reply_markup: keyboard,
         disable_notification: true,
         link_preview_options: { is_disabled: true },
       }),
-    { text }
+    { text: displayText, quoted }
   )
   const sent = await readReceiptKey(store, sendKey)
 
   if (sent) {
-    await store.completed(key, { ...sent, text })
+    await store.completed(key, { ...sent, text: displayText, quoted })
     await store.messages.rememberMessage(
       item.chat_id,
       sent.messageId,

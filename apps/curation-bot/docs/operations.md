@@ -120,3 +120,17 @@ Le motif `worker_subrequests` identifie cette limite et n’est pas retenté dan
 Les URL visibles et masquées sont nettoyées avant l’entrée dans la file et la déduplication : UTM/Google Ads, identifiants publicitaires, HubSpot, Mailchimp, Marketo, Matomo et paramètres explicites d’affiliation. Les paramètres ambigus (`ref`, `source`, `id`) restent conservés. Le message original reste disponible comme note éditoriale.
 
 Après extraction, l’URL finale renvoyée par Context.dev est nettoyée à nouveau. Une canonique relative ou absolue HTTP(S) valide est privilégiée, même si son domaine, son chemin ou ses paramètres diffèrent. La destination retenue est affichée dans la proposition avant validation humaine. En l’absence de canonique valide, l’URL finale est conservée. Cette sélection ne déclenche pas une seconde extraction réseau.
+
+### Vérification des messages riches
+
+Avec un client Telegram à jour, vérifier une proposition bilingue et un nouveau tag : titres distincts, paragraphes conservés, URL canonique visible et sections « Slug, alias et SEO » dépliables. Changer source et type doit éditer la même proposition en conservant sa mise en forme. Les corrections restent liées à la dernière révision ; pour un tag, utiliser « Corriger » sur la fiche et préciser son nom. Aucune migration D1 ni configuration BotFather n’est nécessaire.
+
+### Quantité de tags et diagnostics
+
+Les tags existants et les créations ne sont plus soumis aux anciens plafonds de cinq au total et deux créations. Le modèle privilégie les concepts centraux sans quota ; la dizaine de concepts est un repère éditorial, pas une limite de validation. Les contrôles de structure, de références au catalogue, de collisions et d’approbation restent actifs. Un ancien incident « Trop de tags proposés » correspond au dépassement de l’un de ces deux anciens plafonds ; sans réponse enregistrée, son compteur exact n’est pas reconstructible depuis la trace seule.
+
+Les nouveaux diagnostics Telegram contiennent une section native « Détails techniques », repliée par défaut, qui conserve la trace de l’incident. Les anciens boutons d’inspection restent pris en charge.
+
+Le champ `errorMessage` des logs conserve le message nettoyé de l’exception (1 200 caractères maximum), également inclus dans le résumé lisible du log et la cause affichée dans Telegram. Les URL et formes reconnues de secrets sont masquées ; les objets SDK, corps de réponse et headers ne sont pas sérialisés.
+
+Après « Réessayer », un nouvel échec actualise le dernier message de diagnostic de la fiche, y compris sa trace et ses actions. Les propositions de relecture restent intactes. Un message supprimé est remplacé ; une erreur réseau à l’édition ne déclenche pas d’envoi supplémentaire. Les reçus par tentative évitent les éditions répétées lors des rejeux durables.

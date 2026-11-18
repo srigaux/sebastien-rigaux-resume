@@ -80,7 +80,7 @@ describe('Workers observability', () => {
         })
       ).toBe(42)
       expect(output).not.toHaveBeenCalled()
-      const failure = new Error('private payload')
+      const failure = new Error('Dispatch unavailable')
       await expect(
         observe(
           'scheduled.dispatch',
@@ -98,7 +98,7 @@ describe('Workers observability', () => {
       expect(errors.mock.calls[0][0].message).toContain(
         'Prise en charge des liens en attente — échec'
       )
-      expect(JSON.stringify(errors.mock.calls)).not.toContain('private payload')
+      expect(errors.mock.calls[0][0].errorMessage).toBe('Dispatch unavailable')
     } finally {
       output.mockRestore()
       errors.mockRestore()
@@ -212,7 +212,7 @@ describe('Workers observability', () => {
           'extract',
           async () => {
             if (!calls++) {
-              throw Object.assign(new Error('private-provider-body'), {
+              throw Object.assign(new Error('Rate limit exceeded'), {
                 statusCode: 429,
                 requestID: 'req_42',
                 headers: new Headers({ 'retry-after': '20' }),
@@ -244,9 +244,7 @@ describe('Workers observability', () => {
         20_000,
         expect.objectContaining({ httpStatus: 429, attempt: 1 })
       )
-      expect(JSON.stringify(warning.mock.calls)).not.toContain(
-        'private-provider-body'
-      )
+      expect(warning.mock.calls[0][0].message).toContain('Rate limit exceeded')
     } finally {
       warning.mockRestore()
       output.mockRestore()
@@ -295,14 +293,19 @@ describe('Workers observability', () => {
       output.mockRestore()
     }
   })
-  it('logs useful failures without SDK messages, response bodies or secret URLs', async () => {
+  it('logs the error message while redacting credentials and excluding response bodies', async () => {
     const output = vi.spyOn(console, 'error').mockImplementation(() => {})
     const info = vi.spyOn(console, 'log').mockImplementation(() => {})
-    const error = Object.assign(new Error('secret-token prompt content'), {
-      statusCode: 429,
-      requestID: 'req_123',
-      responseBody: 'private-article',
-    })
+    const error = Object.assign(
+      new Error(
+        'Quota exceeded; token=secret-token; https://api.example/private'
+      ),
+      {
+        statusCode: 429,
+        requestID: 'req_123',
+        responseBody: 'private-article',
+      }
+    )
     error.stack =
       'Error: secret-token\n    at fetch (https://api.telegram.org/botsecret-token/sendMessage:1:2)\n    at execute (src/editor.ts:10:1)'
 
@@ -313,13 +316,15 @@ describe('Workers observability', () => {
         })
       ).rejects.toBe(error)
       const entry = output.mock.calls[0][0]
+      expect(entry.errorMessage).toContain('Quota exceeded')
+      expect(entry.message).toContain('Quota exceeded')
       expect(entry.errorType).toBe('Error')
       expect(entry.httpStatus).toBe(429)
       expect(entry.providerRequestId).toBe('req_123')
       expect(entry.event).toBe('operation.failed')
       expect(entry.durationMs).toBeGreaterThanOrEqual(0)
       expect(JSON.stringify(entry)).not.toMatch(
-        /secret-token|prompt content|private-article/
+        /secret-token|private-article|api.example/
       )
       expect(entry.stack).toContain('src/editor.ts:10:1')
       expect(

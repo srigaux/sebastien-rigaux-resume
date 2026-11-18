@@ -9,8 +9,8 @@ import { Store } from '@/infrastructure/persistence/store'
 import { handleUpdate } from '@/telegram/bot'
 import { clearItemButtons } from '@/telegram/client/messages'
 import { present as presentTagProposal } from '@/telegram/presenters/delivery'
-import { tagProposalText } from '@/telegram/presenters/format'
 import { publicationNotice } from '@/telegram/presenters/progress'
+import { richTagProposal } from '@/telegram/presenters/rich-message'
 
 const actionSteps: Steps = {
   do: async (_name, _config, callback) => callback(),
@@ -41,11 +41,18 @@ it('sends complete tag details once per revision and tracks replies separately',
   await presentTagProposal(env, item, tagCatalog)
   await presentTagProposal(env, item, tagCatalog)
   const details = calls.filter(
-    (call) => call.body.text === tagProposalText(tag)
+    (call) =>
+      call.method === 'sendRichMessage' &&
+      JSON.stringify(call.body.rich_message) ===
+        JSON.stringify(richTagProposal(tag))
   )
   expect(details).toHaveLength(1)
   expect(details[0].body.parse_mode).toBeUndefined()
-  expect(String(details[0].body.text).length).toBeLessThan(4096)
+  expect(
+    details[0].body.rich_message.blocks.filter(
+      (block: { type: string }) => block.type === 'details'
+    )
+  ).toHaveLength(2)
   const receipt = await store.operation(
     `tag-detail:${item.id}:${item.state.revision}:0`
   )
@@ -111,9 +118,9 @@ it.each([false, true])(
       )
     ).toBe(false)
     const final = calls
-      .filter((c) => String(c.body.text).includes('🇫🇷'))
+      .filter((c) => JSON.stringify(c.body.rich_message ?? {}).includes('🇫🇷'))
       .at(-1)!
-    expect(final.body.text).toContain('🇫🇷')
+    expect(JSON.stringify(final.body.rich_message)).toContain('🇫🇷')
     expect(
       calls.some(
         (c) =>
@@ -191,7 +198,7 @@ it('retrouve le verrou d’une publication inactive avec les commandes sans iden
   )
 })
 
-it('envoie une nouvelle erreur après chaque reprise, sans modifier une ancienne proposition', async () => {
+it('réutilise le diagnostic après reprise et actualise son contenu sans doublon', async () => {
   const { present } = await import('@/telegram/presenters/delivery')
   const { cats } = await import('@test/fixtures')
   telegramApi()
@@ -200,18 +207,44 @@ it('envoie une nouvelle erreur après chaque reprise, sans modifier une ancienne
   item.state.error = 'Traduction déjà existante'
   await present(env, item, cats, 'g0-c1')
   await present(env, item, cats, 'g0-c1')
+  item.state.error = 'Nouvelle erreur'
+  await present(env, item, cats, 'g0-c2')
   await present(env, item, cats, 'g0-c2')
   const calls = vi.mocked(fetch).mock.calls
   expect(
-    calls.filter(([url]) => String(url).endsWith('sendMessage'))
-  ).toHaveLength(2)
+    calls.filter(([url]) => String(url).endsWith('sendRichMessage'))
+  ).toHaveLength(1)
   expect(
     calls.filter(([url]) => String(url).endsWith('editMessageText'))
-  ).toHaveLength(0)
-  const sent = calls.find(([url]) => String(url).endsWith('sendMessage'))!
-  expect(JSON.parse(String(sent[1]?.body)).text).toContain(
+  ).toHaveLength(1)
+  const edited = calls.find(([url]) => String(url).endsWith('editMessageText'))!
+  expect(JSON.parse(String(edited[1]?.body))).toMatchObject({
+    message_id: 999,
+    rich_message: expect.any(Object),
+  })
+  const saved = await new Store(env.DB).operation(
+    `telegram:incident:${item.chat_id}:999`
+  )
+  expect(JSON.parse(saved!.response!).error).toBe('Nouvelle erreur')
+  const sent = calls.find(([url]) => String(url).endsWith('sendRichMessage'))!
+  const body = JSON.parse(String(sent[1]?.body))
+  expect(JSON.stringify(body.rich_message)).not.toContain(
     item.state.draft!.fr.title
   )
+  expect(body.rich_message.blocks[0]).toMatchObject({
+    type: 'paragraph',
+    text: { type: 'bold', text: '❌ Traitement interrompu · version 1' },
+  })
+  expect(body.rich_message.blocks).toContainEqual({
+    type: 'details',
+    summary: 'Détails techniques',
+    blocks: [
+      {
+        type: 'pre',
+        text: expect.stringContaining('Trace : u-error-notice-g0'),
+      },
+    ],
+  })
 })
 
 function telegramApi() {
@@ -331,7 +364,9 @@ it('accuse la publication en bas du chat et déduplique les callbacks sans effac
     item.created_at
   )
   await handleUpdate(env, callback)
-  const acknowledgement = calls.filter((call) => call.method === 'sendMessage')
+  const acknowledgement = calls.filter((call) =>
+    ['sendMessage', 'sendRichMessage'].includes(call.method)
+  )
   expect(acknowledgement).toHaveLength(1)
   expect(acknowledgement[0].body.text).toContain(
     'Demande de publication enregistrée'
@@ -339,7 +374,11 @@ it('accuse la publication en bas du chat et déduplique les callbacks sans effac
   expect(await store.nextAction(item.id)).toBeDefined()
   await publicationNotice(env, item, 'create-fr')
   await handleUpdate(env, callback)
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
+  expect(
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(1)
   const progress = calls.filter((call) => call.method === 'editMessageText')
   expect(progress).toHaveLength(1)
   expect(progress[0].body.message_id).not.toBe(8)
@@ -407,11 +446,16 @@ it('présente les textes sans envoyer les médias, y compris lors des correction
   await present(env, item, cats)
   expect(calls.filter((call) => call.method === 'sendPhoto')).toHaveLength(0)
   expect(calls.filter((call) => call.method === 'sendDocument')).toHaveLength(0)
-  const messages = calls.filter((call) => call.method === 'sendMessage')
+  const messages = calls.filter((call) =>
+    ['sendMessage', 'sendRichMessage'].includes(call.method)
+  )
   expect(messages).toHaveLength(2)
   expect(messages[1].body).toMatchObject({
-    entities: expect.any(Array),
-    text: expect.stringContaining('Version 2 — titres modifiés.'),
+    rich_message: {
+      blocks: expect.arrayContaining([
+        { type: 'footer', text: 'Version 2 — titres modifiés.' },
+      ]),
+    },
   })
   expect(
     messages[1]
@@ -529,7 +573,11 @@ it('replaces the durable receipt with the proposal, tolerates replay and keeps r
   const incoming = update(501, 'https://example.com/article')
   await handleUpdate(env, incoming)
   await handleUpdate(env, incoming)
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
+  expect(
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(1)
   expect(
     (await env.DB.prepare('SELECT * FROM messages').all()).results
   ).toHaveLength(0)
@@ -541,12 +589,19 @@ it('replaces the durable receipt with the proposal, tolerates replay and keeps r
   await present(env, item, cats)
   const edited = calls.find(
     (call) =>
-      call.method === 'sendMessage' && String(call.body.text).includes('🇫🇷')
+      ['sendMessage', 'sendRichMessage'].includes(call.method) &&
+      JSON.stringify(call.body.rich_message ?? {}).includes('🇫🇷')
   )!
   expect(edited.body).toMatchObject({
     chat_id: '1',
-    entities: expect.any(Array),
-    text: expect.stringContaining('🇫🇷'),
+    rich_message: {
+      blocks: expect.arrayContaining([
+        expect.objectContaining({
+          type: 'heading',
+          text: expect.stringContaining('🇫🇷'),
+        }),
+      ]),
+    },
   })
   expect(
     edited.body.reply_markup.inline_keyboard
@@ -560,7 +615,11 @@ it('replaces the durable receipt with the proposal, tolerates replay and keeps r
     '🚀 Publier',
   ])
   await present(env, item, cats) // Telegram already has this exact proposal.
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(2)
+  expect(
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(2)
   expect(
     (await env.DB.prepare('SELECT message_id,revision FROM messages').all())
       .results
@@ -568,7 +627,11 @@ it('replaces the durable receipt with the proposal, tolerates replay and keeps r
   item.state.revision = 2
   item.state.revisionNote = 'Titres raccourcis.'
   await present(env, item, cats)
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(3)
+  expect(
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(3)
   expect(
     calls.filter((call) => call.method === 'editMessageText')
   ).toHaveLength(1)
@@ -594,7 +657,7 @@ it('sends a replacement if the original receipt was deleted', async () => {
   await present(env, item, cats)
   expect(calls.map((call) => call.method)).toStrictEqual([
     'editMessageText',
-    'sendMessage',
+    'sendRichMessage',
   ])
   expect(
     JSON.parse(
@@ -660,7 +723,11 @@ it('turns the initial receipt into the image and sends the complete texts separa
   item.state.sourceUid = null
   item.status = 'review'
   await present(env, item, cats)
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(2)
+  expect(
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(2)
   expect(calls.some((call) => call.method === 'editMessageText')).toBe(false)
   expect(
     (await env.DB.prepare('SELECT message_id,revision FROM messages').all())
@@ -683,9 +750,15 @@ it('acknowledges each correction once and replaces that receipt with the new rev
   const incoming = update(603, 'Raccourcis les titres.')
   await handleUpdate(env, incoming)
   await handleUpdate(env, incoming)
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
   expect(
-    calls.find((call) => call.method === 'sendMessage')!.body.text
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(1)
+  expect(
+    calls.find((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )!.body.text
   ).toContain('Je prépare la nouvelle version')
   const pending = (await store.nextAction(item.id))!
   expect(pending.action.receiptKey).toBe(`telegram:revision:${item.id}:603`)
@@ -703,12 +776,24 @@ it('acknowledges each correction once and replaces that receipt with the new rev
   item.state.revisionNote = 'Titres raccourcis.'
   item.status = 'review'
   await present(env, item, cats)
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(2)
   expect(
-    calls.filter((call) => call.method === 'sendMessage').at(-1)!.body
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(2)
+  expect(
+    calls
+      .filter((call) =>
+        ['sendMessage', 'sendRichMessage'].includes(call.method)
+      )
+      .at(-1)!.body
   ).toMatchObject({
     chat_id: '1',
-    text: expect.stringContaining('Version 2 — Titres raccourcis.'),
+    rich_message: {
+      blocks: expect.arrayContaining([
+        { type: 'footer', text: 'Version 2 — Titres raccourcis.' },
+      ]),
+    },
   })
   expect(
     (await env.DB.prepare('SELECT message_id,revision FROM messages').all())
@@ -938,9 +1023,11 @@ it.each([false, true])(
       withImage ? 1 : 0
     )
     await present(env, item, cats)
-    expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(
-      2
-    )
+    expect(
+      calls.filter((call) =>
+        ['sendMessage', 'sendRichMessage'].includes(call.method)
+      )
+    ).toHaveLength(2)
     expect(
       calls.some(
         (call) =>
@@ -964,7 +1051,7 @@ it('préserve aussi les accusés anciens dont l’origine immédiate ou différ�
   await store.begin(`telegram:receipt:${item.id}`, item.id)
   await store.completed(`telegram:receipt:${item.id}`, { messageId: 10 })
   await present(env, item, cats)
-  expect(calls.map((call) => call.method)).toStrictEqual(['sendMessage'])
+  expect(calls.map((call) => call.method)).toStrictEqual(['sendRichMessage'])
 })
 
 it('édite le même message à chaque étape sans répéter une étape inchangée', async () => {
@@ -1052,9 +1139,13 @@ it('edits the same proposal through source selection, reselection and none', asy
     .bind(Date.now() - 1, cacheKey)
     .run()
   expect(await new Store(env.DB).cache(cacheKey)).toBeUndefined()
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
+  expect(
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(1)
   const last = calls.filter((call) => call.method === 'editMessageText').at(-1)!
-  expect(last.body.text).toContain('🔎 Source : Aucune')
+  expect(JSON.stringify(last.body.rich_message)).toContain('🔎 Source : Aucune')
   expect(last.body.reply_markup.inline_keyboard[0][0].text).toBe(
     '🔎 Choisir la source'
   )
@@ -1175,9 +1266,13 @@ it('changes format in the same message, preserves text and rejects stale choices
     expect(item.state.draft!.en).toStrictEqual(original.en)
   }
 
-  expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
+  expect(
+    calls.filter((call) =>
+      ['sendMessage', 'sendRichMessage'].includes(call.method)
+    )
+  ).toHaveLength(1)
   const last = calls.filter((call) => call.method === 'editMessageText').at(-1)!
-  expect(last.body.text).toContain('🧩 Autre')
+  expect(JSON.stringify(last.body.rich_message)).toContain('🧩 Autre')
   expect(
     last.body.reply_markup.inline_keyboard
       .flat()
@@ -1242,7 +1337,9 @@ it('relie le suivi au message source et refuse de le traiter comme une propositi
   const item = (await store.claim('1'))!
   const { analysisNotice } = await import('@/telegram/presenters/progress')
   await analysisNotice(env, item, 'extract')
-  const followup = calls.filter((c) => c.method === 'sendMessage').at(-1)!
+  const followup = calls
+    .filter((c) => ['sendMessage', 'sendRichMessage'].includes(c.method))
+    .at(-1)!
   expect(followup.body.reply_parameters).toStrictEqual({
     message_id: 47,
     allow_sending_without_reply: true,
@@ -1255,7 +1352,9 @@ it('relie le suivi au message source et refuse de le traiter comme une propositi
   await handleUpdate(env, update(1202, 'valider', receipt.messageId))
   expect(await store.nextAction(item.id)).toBeUndefined()
   await presentTagProposal(env, item, tagCatalog)
-  const proposal = calls.filter((c) => c.method === 'sendMessage').at(-1)!
+  const proposal = calls
+    .filter((c) => ['sendMessage', 'sendRichMessage'].includes(c.method))
+    .at(-1)!
   expect(proposal.body.reply_parameters.message_id).toBe(receipt.messageId)
 })
 
@@ -1307,10 +1406,14 @@ it('garde les détails d’un incident après changement de version sans créer 
     uxCallback(1208, 'diagnostic:show', receipt.messageId)
   )
   const expanded = calls.filter((c) => c.method === 'editMessageText').at(-1)!
-  expect(expanded.body.text).toContain('HTTP 503')
-  expect(expanded.body.text).not.toContain('Autre incident')
-  expect(expanded.body.entities[0].type).toBe('pre')
-  expect(calls.filter((c) => c.method === 'sendMessage')).toHaveLength(1)
+  expect(JSON.stringify(expanded.body.rich_message)).toContain('HTTP 503')
+  expect(JSON.stringify(expanded.body.rich_message)).not.toContain(
+    'Autre incident'
+  )
+  expect(expanded.body.reply_markup.inline_keyboard.flat()).toHaveLength(0)
+  expect(
+    calls.filter((c) => ['sendMessage', 'sendRichMessage'].includes(c.method))
+  ).toHaveLength(1)
 })
 
 it('affiche /status avec un numéro ou depuis le bouton de la file', async () => {
@@ -1320,11 +1423,15 @@ it('affiche /status avec un numéro ou depuis le bouton de la file', async () =>
   await store.enqueue(item.id, 1209, '1', item.state, item.created_at)
   await handleUpdate(env, update(1210, '/status 1'))
   expect(
-    calls.filter((c) => c.method === 'sendMessage').at(-1)!.body.text
+    calls
+      .filter((c) => ['sendMessage', 'sendRichMessage'].includes(c.method))
+      .at(-1)!.body.text
   ).toContain('#1')
   await handleUpdate(env, uxCallback(1211, `status:${item.id}`, 47))
   expect(
-    calls.filter((c) => c.method === 'sendMessage').at(-1)!.body.text
+    calls
+      .filter((c) => ['sendMessage', 'sendRichMessage'].includes(c.method))
+      .at(-1)!.body.text
   ).toContain('En attente de préparation')
 })
 
@@ -1355,9 +1462,120 @@ it('crée le suivi de publication même sans callback et y conserve les attentes
   ).toBe(true)
   await publicationNotice(env, item, true)
   await publicationNotice(env, item, true)
-  const sends = calls.filter((call) => call.method === 'sendMessage')
+  const sends = calls.filter((call) =>
+    ['sendMessage', 'sendRichMessage'].includes(call.method)
+  )
   expect(sends).toHaveLength(3)
   expect(sends.at(-1)!.body.reply_parameters.message_id).toBe(
     publication.messageId
   )
+})
+
+it('découpe une proposition hors limites sans perdre de texte et garde les actions sur le dernier fragment', async () => {
+  const calls = receiptApi()
+  const item = fixture('u-rich-long')
+  item.state.draft!.fr.summary = 'Paragraphe très long. '.repeat(2500)
+  await presentTagProposal(env, item, tagCatalog)
+  const sent = calls.filter((call) => call.method === 'sendMessage')
+  expect(calls.some((call) => call.method === 'sendRichMessage')).toBe(false)
+  expect(sent.length).toBeGreaterThan(1)
+  expect(sent.map((call) => call.body.text).join('')).toContain(
+    item.state.draft!.fr.summary.trim()
+  )
+  expect(
+    sent
+      .slice(0, -1)
+      .every(
+        (call) => call.body.reply_markup.inline_keyboard.flat().length === 0
+      )
+  ).toBe(true)
+  expect(
+    sent
+      .at(-1)!
+      .body.reply_markup.inline_keyboard.flat()
+      .some((button: { text: string }) => button.text === '🚀 Publier')
+  ).toBe(true)
+})
+
+it('retire les boutons des erreurs riches mais conserve l’inspection des anciennes erreurs', async () => {
+  const calls = receiptApi()
+  const item = fixture('u-rich-cleanup')
+  const store = new Store(env.DB)
+  item.status = 'error'
+  item.state.error = 'Échec test'
+  await store.enqueue(item.id, 1300, '1', item.state, item.created_at)
+  await presentTagProposal(env, item, tagCatalog, 'cleanup')
+  const receipt = JSON.parse(
+    (await store.operation(`telegram:error:${item.id}:cleanup`))!.response!
+  )
+  await store.messages.rememberMessage('1', 42, item.id, 1, 'diagnostic')
+  await clearItemButtons(env, item)
+  await clearItemButtons(env, item)
+  const edits = calls.filter((call) => call.method === 'editMessageReplyMarkup')
+  expect(
+    edits.filter((call) => call.body.message_id === receipt.messageId)
+  ).toHaveLength(2)
+  expect(
+    edits
+      .filter((call) => call.body.message_id === receipt.messageId)
+      .every(
+        (call) => call.body.reply_markup.inline_keyboard.flat().length === 0
+      )
+  ).toBe(true)
+  expect(
+    edits
+      .find((call) => call.body.message_id === 42)!
+      .body.reply_markup.inline_keyboard.flat()
+  ).toStrictEqual([
+    { text: 'Détails techniques', callback_data: 'diagnostic:show' },
+  ])
+})
+
+it.each(['deleted', 'network'] as const)(
+  'reprise du diagnostic : message Telegram %s',
+  async (mode) => {
+    receiptApi()
+    const item = fixture('u-error-replacement')
+    item.status = 'error'
+    item.state.error = 'Premier échec'
+    await presentTagProposal(env, item, tagCatalog, 'first')
+    const calls = receiptApi(mode)
+    item.state.error = 'Nouvel échec'
+    const delivery = presentTagProposal(env, item, tagCatalog, 'retry')
+    const outcome = await delivery.then(
+      () => 'delivered',
+      () => 'failed'
+    )
+    expect(outcome).toBe(mode === 'network' ? 'failed' : 'delivered')
+    expect(
+      calls.filter((call) => call.method === 'editMessageText')
+    ).toHaveLength(1)
+    expect(
+      calls.filter((call) => call.method === 'sendRichMessage')
+    ).toHaveLength(mode === 'deleted' ? 1 : 0)
+  }
+)
+
+it('omet les en-têtes des suivis cités, de leur édition et du statut ciblé', async () => {
+  const calls = receiptApi()
+  const store = new Store(env.DB)
+  const item = fixture('u1400')
+  await store.enqueue(item.id, 1400, '1', item.state, item.created_at)
+  await store.telegramLinks.origin(item.id, 42)
+  await publicationNotice(env, item, 'requested')
+  await publicationNotice(env, item, 'image')
+  await handleUpdate(env, uxCallback(1401, `status:${item.id}`, 42))
+  await publicationNotice(env, item, true)
+  const displayed = calls.filter((call) =>
+    ['sendMessage', 'editMessageText'].includes(call.method)
+  )
+  expect(displayed.length).toBeGreaterThan(3)
+  expect(
+    displayed.every((call) => !String(call.body.text).includes(' · React'))
+  ).toBe(true)
+  expect(
+    displayed
+      .filter((call) => call.method === 'sendMessage')
+      .every((call) => call.body.reply_parameters?.message_id)
+  ).toBe(true)
 })

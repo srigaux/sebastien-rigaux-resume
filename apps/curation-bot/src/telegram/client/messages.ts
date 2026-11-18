@@ -8,6 +8,7 @@ import { Store } from '@/infrastructure/persistence/store'
 import { telegramApi } from '@/telegram/client/api'
 import { isMissingMessage, isNotModified } from '@/telegram/client/errors'
 import { readReceiptKey } from '@/telegram/client/receipts'
+import type { Incident } from '@/telegram/presenters/diagnostic'
 import { type MessagePart, chunks } from '@/telegram/presenters/message'
 
 /** Envoie un payload en fragments avec leurs entités ; attache le clavier au dernier fragment et utilise le client durable. */
@@ -53,13 +54,21 @@ export async function clearItemButtons(env: Env, item: Item) {
   )
   const api = telegramApi(env.TELEGRAM_BOT_TOKEN, 'durable')
 
+  const store = new Store(env.DB)
+
   for (const message of messages.results) {
     try {
+      const markup = new InlineKeyboard([])
+
+      if (
+        message.role === 'diagnostic' &&
+        !(await hasNativeDetails(store, item.chat_id, message.message_id))
+      ) {
+        markup.row().text('Détails techniques', 'diagnostic:show')
+      }
+
       await api.editMessageReplyMarkup(item.chat_id, message.message_id, {
-        reply_markup:
-          message.role === 'diagnostic'
-            ? new InlineKeyboard().text('Détails techniques', 'diagnostic:show')
-            : new InlineKeyboard([]),
+        reply_markup: markup,
       })
     } catch (error) {
       if (isNotModified(error) || isMissingMessage(error)) {
@@ -112,4 +121,21 @@ export async function sendActionNotice(
   }
 
   await sendText(env, text)
+}
+
+/** Les incidents anciens conservent leur bouton, nécessaire pour consulter leur trace. */
+async function hasNativeDetails(
+  store: Store,
+  chatId: string,
+  messageId: number
+) {
+  const saved = await store.operation(
+    `telegram:incident:${chatId}:${messageId}`
+  )
+
+  if (!saved?.response) {
+    return false
+  }
+
+  return (JSON.parse(saved.response) as Incident).presentation === 'rich'
 }

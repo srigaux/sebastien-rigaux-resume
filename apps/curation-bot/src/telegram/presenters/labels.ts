@@ -20,3 +20,8 @@ export const stageLabels: Record<Stage, string> = {
 export function linkHeading(item: Item): string {
   return `#${selectionLabel(item)} · ${item.state.draft?.fr.title ?? new URL(item.state.url).hostname}`
 }
+
+/** Retire l’identité répétée en tête d’un suivi ; conserve les autres lignes et les anciens titres sauvegardés. */
+export function withoutLinkHeading(text: string): string {
+  return text.replace(/^#[^\n]+ · [^\n]+\n*/, '')
+}

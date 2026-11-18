@@ -232,3 +232,13 @@ sequenceDiagram
 ```
 
 La validation de publication forme aussi une frontière d’exécution : après le commit atomique de l’action, le Workflow augmente la génération et déclenche immédiatement le dispatch, puis termine. La publication s’exécute dans une autre instance, avec son propre budget de sous-requêtes, sans refaire l’extraction ni la rédaction. Le verrou et le checkpoint avant écriture restent acquis par le parcours de publication habituel. La génération enregistrée dans `Diagnostic` reste celle de l’incident, même si une reprise affiche ce diagnostic plus tard.
+
+### Messages riches de relecture
+
+Les propositions FR/EN et les détails des nouveaux tags utilisent `sendRichMessage` avec des blocs Telegram typés : titres, paragraphes, séparateurs, pieds de message et sections `details` pour les slugs, alias et champs SEO. Les résumés et descriptions français restent visibles ; les versions anglaises sont regroupées dans une section « Traduction anglaise » repliée par défaut. Les menus source/type conservent cette structure via `editMessageText` et son paramètre `rich_message`.
+
+Les blocs restent des objets JSON sérialisables. Le Markdown éditorial conserve ses restrictions : son texte et ses entités sont convertis en arbre `RichText`, sans interpréter les données comme du HTML. Les URL canoniques restent explicitement affichées. Aucun média n’est déplacé dans les blocs riches ; les images gardent leur livraison et leur journal actuels.
+
+Les propositions dont la représentation JSON atteint 30 000 octets ou 450 blocs de premier niveau utilisent le découpage texte/entités existant. Cette borne conservatrice couvre le texte, les styles et les libellés sans approcher les limites Telegram. Le dernier fragment porte seul les actions. Une erreur réseau ne provoque jamais un second envoi automatique sous un autre format : le résultat du premier appel peut être incertain.
+
+Référence : [formatage des messages riches Telegram](https://core.telegram.org/bots/api#rich-message-formatting-options). Les messages courts, suivis de progression et diagnostics conservent leur format compact et les boutons existants.

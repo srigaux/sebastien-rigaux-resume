@@ -134,10 +134,13 @@ describe('Prismic rebuild webhook', () => {
       expect(JSON.stringify(output.mock.calls)).not.toContain('private-body')
     }
   )
-  it('does not log network error messages', async () => {
+  it('logs network errors while redacting credential fields', async () => {
     const output = vi.spyOn(console, 'error').mockImplementation(() => {})
-    vi.mocked(fetch).mockRejectedValue(new Error('private-token'))
+    vi.mocked(fetch).mockRejectedValue(
+      new Error('Network unavailable; token=private-token')
+    )
     expect((await send()).status).toBe(503)
+    expect(JSON.stringify(output.mock.calls)).toContain('Network unavailable')
     expect(JSON.stringify(output.mock.calls)).not.toContain('private-token')
   })
   it('rejects other methods', async () => {

@@ -10,7 +10,7 @@ export function operationProvider(operation: string): string {
     return 'Context.dev'
   }
 
-  if (/generate|revise|tag-edit/.test(operation)) {
+  if (/generate|revise|tag-edit|resolve-tags/.test(operation)) {
     return 'OpenAI'
   }
 
@@ -29,17 +29,8 @@ export function operationProvider(operation: string): string {
   return 'Traitement du lien'
 }
 
-/** Retire les secrets et adresses d’un texte diagnostic avant stockage et affichage. */
-export function redactDiagnostic(value: string): string {
-  return value
-    .replace(/https?:\/\/\S+/gi, '[url]')
-    .replace(/(?:Bearer\s+|sk-)[\w.-]+/gi, '[secret]')
-    .replace(
-      /((?:token|password|secret|api[_-]?key|authorization)\s*[=:]\s*)[^\s,;]+/gi,
-      '$1[secret]'
-    )
-    .slice(0, 1200)
-}
+/** Partage le nettoyage des diagnostics avec les logs structurés. */
+export { redactDiagnostic } from './redaction'
 
 /** Capture les métadonnées autorisées ; ne copie jamais le corps ni les headers d’une erreur SDK. */
 export function captureDiagnostic(
@@ -53,9 +44,8 @@ export function captureDiagnostic(
   const fields = errorFields(error)
   const generation = /^g(\d+)-/.exec(operation)?.[1]
   const cause =
-    error instanceof BotError
-      ? redactDiagnostic(error.message)
-      : 'Échec technique ; consulte le type, le statut HTTP et la pile.'
+    fields.errorMessage ??
+    'Échec technique ; consulte le type, le statut HTTP et la pile.'
   return diagnosticSchema.parse({
     operation,
     provider: isSubrequestLimit(error)

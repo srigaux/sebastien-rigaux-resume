@@ -97,12 +97,11 @@ export const draftSchema = z.object({
   /** Tags existants associés à la sélection ou disponibles dans le catalogue. */
   topics: z
     .array(z.string())
-    .max(5)
     .describe(
-      'UID exacts des tags pertinents de catalog.topics, sans doublon. Zéro à cinq tags au total avec newTags ; privilégier highlighted à pertinence égale, sans quota.'
+      'UID exacts des tags pertinents de catalog.topics, sans doublon. Retenir les sujets centraux réellement étayés ; privilégier highlighted à pertinence égale, sans quota.'
     ),
   /** Propositions de nouveaux tags nécessitant une validation humaine explicite. */
-  newTags: z.array(tagProposalSchema).max(2).optional(),
+  newTags: z.array(tagProposalSchema).optional(),
   /** Langue détectée du contenu d’origine. */
   sourceLanguage: z
     .enum(['EN', 'FR'])
@@ -150,9 +149,8 @@ export function editorialSchema(catalog: Catalog) {
   return draftSchema.extend({
     newTags: z
       .array(tagProposalSchema)
-      .max(2)
       .describe(
-        'Nouveaux tags uniquement si aucun tag ou alias existant ne convient. Maximum deux ; noms techniques naturels, descriptions et SEO FR/EN. Associations de navigation parmi les UID existants.'
+        'Nouveaux tags uniquement si aucun tag ou alias existant ne convient. Noms techniques naturels, descriptions et SEO FR/EN. Associations de navigation parmi les UID existants.'
       ),
     revisionNote: z
       .string()
@@ -163,14 +161,10 @@ export function editorialSchema(catalog: Catalog) {
       .describe(
         'Null si previous est null ; sinon phrase française sans formatage décrivant les changements réellement effectués par rapport à previous, ou leur absence.'
       ),
-    topics: z
-      .array(
-        (activeTagUids.length ? z.enum(activeTagUids) : z.string()).describe(
-          "UID exact d'un sujet du catalogue, jamais son nom, sa traduction ou son ID de document."
-        )
-      )
-      .max(activeTagUids.length ? 5 : 0)
-      .describe(draftSchema.shape.topics.description!),
+    topics: (activeTagUids.length
+      ? z.array(z.enum(activeTagUids))
+      : z.array(z.string()).length(0)
+    ).describe(draftSchema.shape.topics.description!),
     formatRanking: z
       .array(
         z.object({
@@ -223,10 +217,6 @@ export function editorialSchema(catalog: Catalog) {
 /** Valide une proposition et ses références avant toute écriture Prismic. Lève une erreur métier si une règle éditoriale est violée. */
 export function assertDraft(draft: Draft, catalog: Catalog): Draft {
   draftSchema.parse(draft)
-
-  if (draft.topics.length + (draft.newTags?.length ?? 0) > 5) {
-    throw new BotError('Maximum cinq tags par lien.')
-  }
 
   try {
     validateTagProposals(draft.newTags ?? [], catalog.topics)

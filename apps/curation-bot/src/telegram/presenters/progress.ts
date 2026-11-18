@@ -20,7 +20,7 @@ import {
   publicationChecklist,
 } from './format'
 import { button } from './keyboards'
-import { linkHeading } from './labels'
+import { linkHeading, withoutLinkHeading } from './labels'
 
 /** Annonce une attente automatique dans le suivi, sans ajouter de notification. */
 export async function retryWaitNotice(
@@ -114,10 +114,14 @@ export async function publicationNotice(
         `telegram:publication-result:${item.id}`,
         item.id,
         () =>
-          api.sendMessage(item.chat_id, text, {
-            ...reply,
-            link_preview_options: { is_disabled: true },
-          })
+          api.sendMessage(
+            item.chat_id,
+            reply.reply_parameters ? withoutLinkHeading(text) : text,
+            {
+              ...reply,
+              link_preview_options: { is_disabled: true },
+            }
+          )
       )
       const receipt = await readReceiptKey(store, key)
 

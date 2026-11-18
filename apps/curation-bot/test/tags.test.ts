@@ -116,14 +116,35 @@ it('requires resolution, rejects stale clicks and removes rejected proposals', a
   expect(item.state.draft.newTags).toStrictEqual([])
   expect(item.state.approvedRevision).toBeUndefined()
 })
-it('allows zero tags and enforces the combined limit', () => {
-  expect(() => assertDraft({ ...draft, topics: [] }, cats)).not.toThrow()
+it('accepte plus de cinq tags et plus de deux créations sans retirer les validations', () => {
+  const catalog = {
+    ...cats,
+    topics: Array.from({ length: 7 }, (_, i) => ({
+      id: `topic-${i}`,
+      uid: `topic-${i}`,
+      name: `Topic ${i}`,
+    })),
+  }
+  const newTags = Array.from({ length: 3 }, (_, i) => ({
+    ...proposal,
+    fr: { ...copy, name: `Concept ${i}`, uid: `concept-${i}`, aliases: [] },
+    en: { ...copy, name: `Concept ${i}`, uid: `concept-${i}`, aliases: [] },
+    relatedUids: [],
+  }))
+  const value = {
+    ...draft,
+    topics: catalog.topics.map((tag) => tag.uid),
+    newTags,
+  }
+  expect(() => assertDraft(value, catalog)).not.toThrow()
+  expect(editorialSchema(catalog).safeParse(value).success).toBe(true)
   expect(() =>
-    assertDraft(
-      { ...draft, topics: ['a', 'b', 'c', 'd', 'e'], newTags: [proposal] },
-      cats
-    )
-  ).toThrow('Maximum cinq')
+    assertDraft({ ...value, topics: ['unknown'] }, catalog)
+  ).toThrow()
+  expect(() =>
+    assertDraft({ ...value, newTags: [newTags[0], newTags[0]] }, catalog)
+  ).toThrow()
+  expect(() => assertDraft({ ...draft, topics: [] }, cats)).not.toThrow()
 })
 it('supports a catalogue with no active tags without an empty enum', () => {
   const schema = editorialSchema({ ...cats, topics: [] })

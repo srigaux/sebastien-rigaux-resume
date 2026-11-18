@@ -38,6 +38,8 @@ export async function readReceiptKey(store: Store, key: string) {
     replaceable?: boolean
     text?: string
     complete?: boolean
+    quoted?: boolean
+    rich?: boolean
     publicationDone?: string[]
     publicationStage?: PublicationStage
   }
@@ -60,7 +62,13 @@ export async function ensureReceipt(
   key: string,
   id: string,
   send: () => Promise<{ message_id: number }>,
-  metadata: { replaceable?: boolean; text?: string; complete?: boolean } = {}
+  metadata: {
+    replaceable?: boolean
+    text?: string
+    complete?: boolean
+    quoted?: boolean
+    rich?: boolean
+  } = {}
 ) {
   if (await readReceiptKey(store, key)) {
     return

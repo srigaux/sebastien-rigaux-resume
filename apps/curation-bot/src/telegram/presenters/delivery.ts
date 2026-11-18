@@ -1,5 +1,5 @@
 import { FormattedString as F } from '@grammyjs/parse-mode'
-import { InlineKeyboard } from 'grammy'
+import { type Api, InlineKeyboard } from 'grammy'
 
 import { type Catalog, type Item } from '@/domain/model'
 import { selectionLabel } from '@/domain/selection-code'
@@ -7,6 +7,7 @@ import { type Env } from '@/infrastructure/cloudflare/env'
 import { Store } from '@/infrastructure/persistence/store'
 import { telegramApi } from '@/telegram/client/api'
 import { conversationReply } from '@/telegram/client/conversation'
+import { isMissingMessage, isNotModified } from '@/telegram/client/errors'
 import { remember, sendText } from '@/telegram/client/messages'
 import { ensureReceipt, readReceiptKey } from '@/telegram/client/receipts'
 import { duplicateMessage, proposalMessage } from '@/telegram/presenters/format'
@@ -18,8 +19,9 @@ import {
 } from '@/telegram/presenters/keyboards'
 import { sendProposal } from '@/telegram/presenters/proposal'
 
-import { incidentFor, incidentKeyboard, incidentMessage } from './diagnostic'
+import { type Incident, incidentFor, richIncidentMessage } from './diagnostic'
 import { join } from './message'
+import { richProposal } from './rich-message'
 
 /** Présente le choix de format dans la proposition existante et mémorise la référence du message affiché. */
 export async function formatMenu(env: Env, item: Item, cats: Catalog) {
@@ -33,7 +35,8 @@ export async function formatMenu(env: Env, item: Item, cats: Catalog) {
       [proposalMessage(item, cats), F.i('Choisis le type de la ressource.')],
       '\n\n'
     ),
-    formatKeyboard(item)
+    formatKeyboard(item),
+    richProposal(item, cats, 'Choisis le type de la ressource.')
   )
   item.state.proposalMessageId = messageId
   item.state.sourceEditMessageId = messageId
@@ -55,7 +58,8 @@ export async function sourceMenu(env: Env, item: Item, cats: Catalog) {
       ],
       '\n\n'
     ),
-    sourceKeyboard(item, cats)
+    sourceKeyboard(item, cats),
+    richProposal(item, cats, 'Choisis une source de découverte ou « Aucun ».')
   )
   item.state.proposalMessageId = messageId
   item.state.sourceEditMessageId = messageId
@@ -127,23 +131,23 @@ export async function deliverPresentation(
     await remember(store, item, messageId)
     return
   } else if (item.status === 'error') {
-    // Errors must appear at the bottom of the chat, even when a resume keeps
-    // the same revision. The attempt key makes durable step replays idempotent.
+    // Le reçu reste propre à la tentative, mais les reprises éditent le même diagnostic.
     const incident = incidentFor(item)
-    const errorMessage = incidentMessage(incident)
     const key = `telegram:error:${item.id}:${attempt ?? `${item.generation}:${s.revision}`}`
-    const reply = await conversationReply(store, item)
-    await ensureReceipt(store, key, item.id, () => {
-      return api.sendMessage(item.chat_id, errorMessage.text, {
-        entities: errorMessage.entities,
-        link_preview_options: { is_disabled: true },
-        ...reply,
-        reply_markup: incidentKeyboard(incident),
-      })
-    })
+    await ensureReceipt(
+      store,
+      key,
+      item.id,
+      () => deliverIncident(api, store, item, incident),
+      { rich: true }
+    )
     const receipt = await readReceiptKey(store, key)
 
     if (receipt) {
+      if (receipt.rich) {
+        incident.presentation = 'rich'
+      }
+
       await store.messages.rememberMessage(
         item.chat_id,
         receipt.messageId,
@@ -157,6 +161,10 @@ export async function deliverPresentation(
         'telegram.incident',
         JSON.stringify(incident),
         new Date().toISOString()
+      )
+      await store.completed(
+        `telegram:incident:${item.chat_id}:${receipt.messageId}`,
+        incident
       )
     }
 
@@ -191,4 +199,38 @@ export async function present(
     proposalMessageId: item.state.proposalMessageId ?? null,
     sourceEditMessageId: item.state.sourceEditMessageId ?? null,
   }
+}
+
+/** Réutilise le dernier message d’erreur ; ne renvoie un message que si celui-ci a été supprimé. */
+async function deliverIncident(
+  api: Api,
+  store: Store,
+  item: Item,
+  incident: Incident
+) {
+  const previous = await store.messages.latestDiagnostic(item.chat_id, item.id)
+  const content = richIncidentMessage(incident)
+  const reply_markup = new InlineKeyboard(incident.buttons)
+
+  if (previous) {
+    try {
+      await api.editMessageText(item.chat_id, previous.message_id, content, {
+        reply_markup,
+      })
+      return { message_id: previous.message_id }
+    } catch (error) {
+      if (isNotModified(error)) {
+        return { message_id: previous.message_id }
+      }
+
+      if (!isMissingMessage(error)) {
+        throw error
+      }
+    }
+  }
+
+  return api.sendRichMessage(item.chat_id, content, {
+    ...(await conversationReply(store, item)),
+    reply_markup,
+  })
 }

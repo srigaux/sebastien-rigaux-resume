@@ -5,6 +5,8 @@ import { tracing } from 'cloudflare:workers'
 import { reasonCode, reasons } from '@/domain/error-reasons'
 import type { Steps } from '@/infrastructure/cloudflare/retry'
 
+import { redactDiagnostic } from './redaction'
+
 /** Valeurs de métadonnées autorisées dans les logs structurés. */
 type Value = string | number | boolean | null | undefined | string[]
 /** Champs explicitement sélectionnés pour un événement de diagnostic. */
@@ -31,6 +33,7 @@ const context = new AsyncLocalStorage<Context>()
 /** Extrait les seuls diagnostics autorisés d’une erreur et masque les URLs de la pile ; ne sérialise pas l’erreur brute. */
 export function errorFields(error: unknown): Fields {
   const value = error as {
+    message?: unknown
     reasonCode?: unknown
     name?: unknown
     status?: unknown
@@ -74,6 +77,7 @@ export function errorFields(error: unknown): Fields {
   return {
     reasonCode: reasonCode(value?.reasonCode),
     errorType,
+    errorMessage: errorMessage(error),
     httpStatus,
     providerRequestId: safeId(
       value?.requestId ?? value?.requestID ?? value?.request_id
@@ -81,6 +85,24 @@ export function errorFields(error: unknown): Fields {
     // Exclude the first line (the potentially sensitive exception message).
     stack: sanitizedStack,
   }
+}
+
+/** Conserve le message de l’exception sans sérialiser les corps et métadonnées du SDK. */
+function errorMessage(error: unknown): string | undefined {
+  if (typeof error === 'string') {
+    return redactDiagnostic(error)
+  }
+
+  if (
+    error &&
+    typeof error === 'object' &&
+    'message' in error &&
+    typeof error.message === 'string'
+  ) {
+    return redactDiagnostic(error.message)
+  }
+
+  return undefined
 }
 
 function safeId(value: unknown) {
@@ -237,6 +259,10 @@ function message(event: string, fields: Fields): string {
 
   // Only selected metadata: never interpolate raw SDK errors, URLs or content.
   const details: string[] = []
+
+  if (typeof fields.errorMessage === 'string') {
+    details.push(fields.errorMessage)
+  }
 
   if (fields.itemId) {
     details.push(`fiche ${String(fields.itemId)}`)
@@ -494,7 +520,9 @@ export async function observe<T>(
         span.setStatus({ code: 'error' })
         span.recordException({
           name: String(details.errorType),
-          message: `Operation failed: ${operation}`,
+          message: String(
+            details.errorMessage ?? `Operation failed: ${operation}`
+          ),
         })
         log(
           'operation.failed',

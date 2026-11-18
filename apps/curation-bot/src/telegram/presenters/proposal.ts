@@ -1,4 +1,5 @@
 import { type Api, InlineKeyboard } from 'grammy'
+import type { InputRichMessage } from 'grammy/types'
 
 import { type Catalog, type Item } from '@/domain/model'
 import { log } from '@/infrastructure/observability/index'
@@ -11,11 +12,12 @@ import {
   processingReceiptKey,
   readReceiptKey,
 } from '@/telegram/client/receipts'
-import { proposalMessage, tagProposalText } from '@/telegram/presenters/format'
+import { proposalMessage } from '@/telegram/presenters/format'
 import { keyboard } from '@/telegram/presenters/keyboards'
 
 import { linkHeading } from './labels'
 import { type MessagePart, chunks, message as payload } from './message'
+import { richProposal, richTagProposal } from './rich-message'
 
 /** Livre les détails des tags puis la proposition complète, découpée si nécessaire. Le dernier fragment porte seul le clavier de validation. */
 export async function sendProposal(
@@ -24,7 +26,8 @@ export async function sendProposal(
   api: Api,
   store: Store,
   content?: MessagePart,
-  markup?: InlineKeyboard
+  markup?: InlineKeyboard,
+  richContent?: InputRichMessage
 ) {
   if (!content) {
     await updateFollowupForReview(item, store, api)
@@ -37,10 +40,9 @@ export async function sendProposal(
   for (const [index, tag] of tagProposals.entries()) {
     const detailKey = `tag-detail:${item.id}:${item.state.revision}:${index}`
     await ensureReceipt(store, detailKey, item.id, async () =>
-      api.sendMessage(item.chat_id, tagProposalText(tag), {
+      api.sendRichMessage(item.chat_id, richTagProposal(tag), {
         ...(await conversationReply(store, item)),
         disable_notification: true,
-        link_preview_options: { is_disabled: true },
       })
     )
     const detailReceipt = await readReceiptKey(store, detailKey)
@@ -56,7 +58,15 @@ export async function sendProposal(
     }
   }
 
-  const parts = chunks(content ?? proposalMessage(item, cats))
+  const proposal = content ?? proposalMessage(item, cats)
+  const rich = richContent ?? (!content ? richProposal(item, cats) : undefined)
+  // Le découpage historique reste disponible pour les propositions hors limites.
+  // Une marge couvre les libellés supplémentaires et les caractères multioctets.
+  const useRich =
+    rich &&
+    (rich.blocks?.length ?? 0) < 450 &&
+    new TextEncoder().encode(JSON.stringify(rich)).length < 30000
+  const parts = useRich ? [payload(proposal)] : chunks(proposal)
   const parent = await store.telegramLinks.get(item.id)
   const oldReceipt = await readReceiptKey(store, `telegram:receipt:${item.id}`)
   const baseKey =
@@ -79,7 +89,8 @@ export async function sendProposal(
       part,
       key,
       chunkKeyboard,
-      parts.length === 1
+      parts.length === 1,
+      useRich ? rich : undefined
     )
 
     if (parts.length > 1) {
@@ -98,7 +109,8 @@ export async function deliverProposalChunk(
   content: MessagePart,
   key: string,
   markup: InlineKeyboard,
-  allowSourceEdit: boolean
+  allowSourceEdit: boolean,
+  richContent?: InputRichMessage
 ) {
   const receipt = await readReceiptKey(store, key)
   const editable =
@@ -107,18 +119,20 @@ export async function deliverProposalChunk(
     (receipt.revision === undefined || receipt.revision === item.state.revision)
   const options = {
     ...(await conversationReply(store, item)),
-    entities: payload(content).entities,
-    link_preview_options: { is_disabled: true },
+    ...(!richContent && {
+      entities: payload(content).entities,
+      link_preview_options: { is_disabled: true },
+    }),
     reply_markup: markup,
   }
-  const text = payload(content).text
+  const messageContent = richContent ?? payload(content).text
 
   if (allowSourceEdit && item.state.sourceEditMessageId) {
     try {
       await api.editMessageText(
         item.chat_id,
         item.state.sourceEditMessageId,
-        text,
+        messageContent,
         options
       )
       return item.state.sourceEditMessageId
@@ -137,7 +151,12 @@ export async function deliverProposalChunk(
 
   if (editable) {
     try {
-      await api.editMessageText(item.chat_id, receipt.messageId, text, options)
+      await api.editMessageText(
+        item.chat_id,
+        receipt.messageId,
+        messageContent,
+        options
+      )
       await store.completed(key, {
         messageId: receipt.messageId,
         revision: item.state.revision,
@@ -165,7 +184,10 @@ export async function deliverProposalChunk(
     }
   }
 
-  const message = await api.sendMessage(item.chat_id, text, options)
+  const message =
+    typeof messageContent === 'string'
+      ? await api.sendMessage(item.chat_id, messageContent, options)
+      : await api.sendRichMessage(item.chat_id, messageContent, options)
 
   // A missing/deleted receipt gets a replacement; subsequent revisions remain
   // separate messages, so replying to an older proposal stays version-safe.
@@ -189,7 +211,11 @@ async function updateFollowupForReview(item: Item, store: Store, api: Api) {
     return
   }
 
-  const text = `${linkHeading(item)}\n👀 Version ${item.state.revision} prête à relire.\nUtilise la proposition ci-dessous pour corriger ou publier.`
+  const heading =
+    receipt.quoted || (await store.telegramLinks.get(item.id)).origin
+      ? ''
+      : `${linkHeading(item)}\n`
+  const text = `${heading}👀 Version ${item.state.revision} prête à relire.\nUtilise la proposition ci-dessous pour corriger ou publier.`
 
   if (receipt.text === text) {
     return
