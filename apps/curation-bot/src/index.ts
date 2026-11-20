@@ -17,6 +17,8 @@ import { handleUpdate } from '@/telegram/bot'
 /** Expose l’entrée Workflow attendue par le binding Wrangler. */
 export { CurationWorkflow } from '@/infrastructure/cloudflare/workflow'
 
+const callbackMaxQueueAgeMs = 15_000
+
 /** Traite les updates persistés sous lease, dans l’ordre. Un échec conserve l’update pour une reprise ultérieure par le cron. */
 export async function drainInbox(env: Env) {
   if (await new Store(env.DB).processingSuspended()) {
@@ -37,10 +39,19 @@ export async function drainInbox(env: Env) {
     }
 
     try {
+      const update = JSON.parse(row.payload) as Update
+      const ageMs = Date.now() - Date.parse(row.received_at)
+
+      // Un clic ancien ne doit plus déclencher un effet. Toute action déjà
+      // enregistrée dans D1 reste disponible pour le workflow.
+      if (update.callback_query && ageMs >= callbackMaxQueueAgeMs) {
+        log('telegram.callback.skipped', { updateId: row.update_id, ageMs })
+        await new InboxRepository(env.DB).completeUpdate(row.update_id)
+        continue
+      }
+
       await withContext({ updateId: row.update_id }, () =>
-        observe('telegram.update', {}, () =>
-          handleUpdate(env, JSON.parse(row.payload) as Update)
-        )
+        observe('telegram.update', {}, () => handleUpdate(env, update))
       )
       await new InboxRepository(env.DB).completeUpdate(row.update_id)
     } catch (error) {

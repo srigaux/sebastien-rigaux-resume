@@ -8,6 +8,7 @@ import {
   recoveryCallback,
 } from '@/infrastructure/cloudflare/recovery'
 import { Store } from '@/infrastructure/persistence/store'
+import { acknowledgeClick } from '@/telegram/client/acknowledge'
 import { isNotModified } from '@/telegram/client/errors'
 import { ensureReceipt } from '@/telegram/client/receipts'
 import { queueView } from '@/telegram/handlers/queue'
@@ -26,7 +27,7 @@ export function callbacks(env: Env) {
     const recoveryId = /^recover-open:(u\d+)$/.exec(ctx.callbackQuery.data)?.[1]
 
     if (recoveryId) {
-      await ctx.answerCallbackQuery({ text: '🔎 Je vérifie…' })
+      await acknowledgeClick(ctx, { text: '🔎 Je vérifie…' })
 
       if (!(await beginRecovery(env, recoveryId))) {
         await ctx.reply(
@@ -38,7 +39,7 @@ export function callbacks(env: Env) {
     }
 
     if (ctx.callbackQuery.data.startsWith('recover:')) {
-      await ctx.answerCallbackQuery({ text: '🔎 Je vérifie…' })
+      await acknowledgeClick(ctx, { text: '🔎 Je vérifie…' })
       await recoveryCallback(
         env,
         ctx.callbackQuery.data,
@@ -60,14 +61,14 @@ export function callbacks(env: Env) {
         }
       }
 
-      await ctx.answerCallbackQuery()
+      await acknowledgeClick(ctx)
       return
     }
 
     const [id, rev, kind, value] = ctx.callbackQuery.data.split(':')
 
     if (!Number.isSafeInteger(Number(rev)) || Number(rev) < 0) {
-      await ctx.answerCallbackQuery({
+      await acknowledgeClick(ctx, {
         text: 'Ce bouton n’est plus utilisable. Ouvre /queue pour voir les liens en attente.',
       })
       return
@@ -91,7 +92,7 @@ export function callbacks(env: Env) {
               ? ('🔄 Reprise enregistrée.' as const)
               : ('⚠️ Une écriture Prismic doit être réconciliée avant reprise.' as const)
 
-          await ctx.answerCallbackQuery({
+          await acknowledgeClick(ctx, {
             text: resumeNotice,
             show_alert: resumed === 'blocked',
           })
@@ -116,7 +117,7 @@ export function callbacks(env: Env) {
       await ctx.editMessageReplyMarkup({
         reply_markup: { inline_keyboard: [] },
       })
-      await ctx.answerCallbackQuery({
+      await acknowledgeClick(ctx, {
         text: '🗑 Lien retiré de la file de publication.',
       })
       return
@@ -126,7 +127,7 @@ export function callbacks(env: Env) {
     const item = await store.active(env.TELEGRAM_CHAT_ID)
 
     if (item?.id !== id || item.state.revision !== Number(rev)) {
-      await ctx.answerCallbackQuery({
+      await acknowledgeClick(ctx, {
         text: '⏳ Cette proposition n’est plus active. Utilise la dernière version.',
       })
       return
@@ -139,12 +140,12 @@ export function callbacks(env: Env) {
     })
 
     if (!action.success) {
-      await ctx.answerCallbackQuery({ text: 'Action invalide.' })
+      await acknowledgeClick(ctx, { text: 'Action invalide.' })
       return
     }
 
     if (kind === 'image' && !publicationStarted(item.state)) {
-      await ctx.answerCallbackQuery({ text: '👌 C’est noté !' })
+      await acknowledgeClick(ctx, { text: '👌 C’est noté !' })
       const key = `telegram:revision:${item.id}:${ctx.update.update_id}`
       await ensureReceipt(store, key, item.id, () =>
         ctx.reply('✍️ C’est noté ! Je prépare la nouvelle version.')
@@ -159,7 +160,7 @@ export function callbacks(env: Env) {
     }
 
     await store.addAction(ctx.update.update_id, item, action.data)
-    await ctx.answerCallbackQuery({
+    await acknowledgeClick(ctx, {
       text:
         kind === 'approve'
           ? 'Publication validée. Je démarre les vérifications.'

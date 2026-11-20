@@ -10,10 +10,10 @@ export class InboxRepository {
   async pendingUpdates(now: number) {
     return this.db
       .prepare(
-        'SELECT update_id,payload FROM inbox WHERE processed=0 AND lease_until<? ORDER BY update_id LIMIT 20'
+        'SELECT update_id,payload,received_at FROM inbox WHERE processed=0 AND lease_until<? ORDER BY update_id LIMIT 20'
       )
       .bind(now)
-      .all<{ update_id: number; payload: string }>()
+      .all<{ update_id: number; payload: string; received_at: string }>()
   }
 
   /** Réserve atomiquement un update encore disponible ; le nombre de lignes modifiées indique si la prise a réussi. */

@@ -12,6 +12,8 @@ import { present as presentTagProposal } from '@/telegram/presenters/delivery'
 import { publicationNotice } from '@/telegram/presenters/progress'
 import { richTagProposal } from '@/telegram/presenters/rich-message'
 
+import { drainInbox } from '../src/index'
+
 const actionSteps: Steps = {
   do: async (_name, _config, callback) => callback(),
   sleep: async () => {},
@@ -363,6 +365,51 @@ function update(id: number, text: string, replyId?: number): Update {
   }
 }
 
+it('expires queued clicks and completes a fresh action even when Telegram refuses its acknowledgement', async () => {
+  const store = new Store(env.DB)
+  const item = fixture()
+  await store.enqueue(item.id, 100, '1', item.state, item.created_at)
+  await store.claim('1')
+  await store.save(item, 'review')
+  const callback = {
+    id: 'callback',
+    from: { id: 1, is_bot: false, first_name: 'User' },
+    chat_instance: 'test',
+    data: `${item.id}:1:sources:`,
+    message: { message_id: 11, date: 1, chat: { id: 1, type: 'private' } },
+  }
+  const old = new Date(Date.now() - 60_000).toISOString()
+  await store.inbox.receiveUpdate(
+    305,
+    JSON.stringify({ update_id: 305, callback_query: callback }),
+    old
+  )
+  await store.inbox.receiveUpdate(
+    306,
+    JSON.stringify({
+      update_id: 306,
+      callback_query: { ...callback, id: 'fresh' },
+    }),
+    new Date().toISOString()
+  )
+  const calls = receiptApi('expired-callback')
+  await drainInbox(env)
+  await drainInbox(env)
+  expect(
+    calls.filter((call) => call.method === 'answerCallbackQuery')
+  ).toHaveLength(1)
+  expect(
+    (await env.DB.prepare('SELECT update_id FROM actions').all()).results
+  ).toStrictEqual([{ update_id: 306 }])
+  expect(
+    (
+      await env.DB.prepare(
+        'SELECT processed FROM inbox ORDER BY update_id'
+      ).all()
+    ).results
+  ).toStrictEqual([{ processed: 1 }, { processed: 1 }])
+})
+
 it('enregistre un seul lien par soumission et demande le choix lorsque plusieurs liens sont possibles', async () => {
   telegramApi()
   const event = update(301, 'https://example.com/a https://example.org/b')
@@ -561,7 +608,9 @@ it('opens source and image menus from messages without adding review buttons', a
   )
 })
 
-function receiptApi(mode: 'normal' | 'deleted' | 'network' = 'normal') {
+function receiptApi(
+  mode: 'normal' | 'deleted' | 'network' | 'expired-callback' = 'normal'
+) {
   const calls: Array<{ method: string; body: Record<string, any> }> = []
   let serial = 1000
   const edited = new Map<string, string>()
@@ -580,6 +629,15 @@ function receiptApi(mode: 'normal' | 'deleted' | 'network' = 'normal') {
       }
 
       calls.push({ method, body })
+
+      if (method === 'answerCallbackQuery' && mode === 'expired-callback') {
+        return Response.json({
+          ok: false,
+          error_code: 400,
+          description:
+            'Bad Request: query is too old and response timeout expired or query ID is invalid',
+        })
+      }
 
       if (method === 'getMe') {
         return Response.json({

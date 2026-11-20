@@ -3,6 +3,7 @@ import type { Context } from 'grammy'
 import { canAction } from '@/features/curation/machine'
 import type { Env } from '@/infrastructure/cloudflare/env'
 import { Store } from '@/infrastructure/persistence/store'
+import { acknowledgeClick } from '@/telegram/client/acknowledge'
 import { isNotModified } from '@/telegram/client/errors'
 import { ensureReceipt, readReceiptKey } from '@/telegram/client/receipts'
 import { showLinkStatus } from '@/telegram/commands/status'
@@ -23,7 +24,7 @@ export async function inspectionCallback(
   const store = new Store(env.DB)
 
   if (data === 'diagnostic:show' || data === 'diagnostic:hide') {
-    await ctx.answerCallbackQuery()
+    await acknowledgeClick(ctx)
     const saved = await store.operation(
       `telegram:incident:${env.TELEGRAM_CHAT_ID}:${messageId}`
     )
@@ -76,7 +77,7 @@ export async function inspectionCallback(
   const detail = /^status:(u\d+)$/.exec(data)
 
   if (detail) {
-    await ctx.answerCallbackQuery()
+    await acknowledgeClick(ctx)
     await showLinkStatus(env, ctx, detail[1])
     return true
   }
@@ -98,14 +99,14 @@ export async function inspectionCallback(
       { kind: 'revise', revision: Number(correction[2]), text: 'correction' }
     )
   ) {
-    await ctx.answerCallbackQuery({
+    await acknowledgeClick(ctx, {
       text: 'Cette proposition n’est plus modifiable. Consulte /queue.',
       show_alert: true,
     })
     return true
   }
 
-  await ctx.answerCallbackQuery()
+  await acknowledgeClick(ctx)
   const key = `telegram:correction-prompt:${item.id}:${item.state.revision}`
   await ensureReceipt(store, key, item.id, () =>
     ctx.reply(
