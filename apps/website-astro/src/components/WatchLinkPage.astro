@@ -249,7 +249,7 @@ const schema = {
         <div class="min-w-0">
           <div
             no-intersect
-            class="intersect-[0.2] intersect-once text-base leading-[1.8] text-ink motion-delay-240 motion-duration-500 motion-reduce:animate-none sm:text-lg intersect:motion-preset-blur-up [&_a]:wrap-break-word [&_a]:underline [&_a:hover]:text-accent [&_code]:rounded-sm [&_code]:bg-ink/5 [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em] [&_em]:italic [&_p+p]:mt-3 [&_strong]:font-semibold"
+            class="intersect-[0.2] intersect-once text-base leading-[1.8] text-ink motion-delay-240 motion-duration-500 motion-reduce:animate-none sm:text-lg intersect:motion-preset-blur-up [&_a]:wrap-break-word [&_a]:underline [&_a:hover]:text-accent [&_code]:rounded-sm [&_code]:bg-ink/5 [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:wrap-anywhere [&_em]:italic [&_p+p]:mt-3 [&_strong]:font-semibold"
             set:html={renderSummaryMarkdown(link.summary)}
           />
           {link.image && (

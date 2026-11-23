@@ -250,7 +250,7 @@ export default function WatchSearchCard({
         )}
         <div
           lang={contentLanguage}
-          className="pointer-events-none text-base leading-[1.75] wrap-break-word text-muted [&_a]:pointer-events-auto [&_a]:relative [&_a]:z-10 [&_a]:underline [&_a]:decoration-rule [&_a:hover]:text-accent [&_code]:rounded-sm [&_code]:bg-ink/5 [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em] [&_em]:italic [&_p+p]:mt-3 [&_strong]:font-semibold"
+          className="pointer-events-none text-base leading-[1.75] wrap-break-word text-muted [&_a]:pointer-events-auto [&_a]:relative [&_a]:z-10 [&_a]:underline [&_a]:decoration-rule [&_a:hover]:text-accent [&_code]:rounded-sm [&_code]:bg-ink/5 [&_code]:px-1 [&_code]:font-mono [&_code]:text-[0.9em] [&_code]:wrap-anywhere [&_em]:italic [&_p+p]:mt-3 [&_strong]:font-semibold"
           dangerouslySetInnerHTML={{ __html: hit.summaryHtml }}
         />
       </div>
